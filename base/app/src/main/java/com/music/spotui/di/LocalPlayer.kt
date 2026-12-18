@@ -219,6 +219,13 @@ object LocalPlayer {
             if (item.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME) com.music.spotui.extensions.Extensions.noteAttempt(item.lastPathSegment) { it.copy(error = "${error.errorCodeName}: ${error.cause ?: error.message.orEmpty()}") }
             // A file that is gone (a download deleted while the queue played): never left stopped on it.
             if (item.scheme != com.music.spotui.extensions.ExtensionAudio.SCHEME && DeletedDownloads.isMissingFile(error.errorCode, error.cause)) return fileGone(p, item)
+            // Any other error of a file (a damaged download, a codec the phone lacks, a device file
+            // that will not decode): skipped with a message, as a stream is, instead of the player
+            // sitting "paused" on it, failing again at each Play.
+            // Only errors of the file itself (reading, parsing, decoding: codes 2000-4999): an audio
+            // output error (a Bluetooth or USB route switching) says nothing about the song.
+            if ((item.scheme == "file" || item.scheme == "content") && error.errorCode in 2000..4999)
+                return unplayable(p, item, "it cannot be read or decoded (${error.errorCodeName})")
             if (item.scheme != com.music.spotui.extensions.ExtensionAudio.SCHEME) return
             val t = current() ?: return
             val noAudio = com.music.spotui.extensions.AudioRoute.isNoAudio(error)
@@ -406,16 +413,22 @@ object LocalPlayer {
             p.seekTo(i, at); p.prepare(); p.play()
             return
         }
-        // No retry: a file that is not there will not be on a second open.
+        unplayable(p, uri, "its file is gone")
+    }
+
+    /** A file that will not play: the next song, said in a toast, or a stop when the songs after it fail too. */
+    private fun unplayable(p: ExoPlayer, uri: android.net.Uri, why: String) {
+        val t = tracks.getOrNull(p.currentMediaItemIndex) ?: return
+        // No retry: a file that is not there, or will not decode, will not on a second open.
         errors.alreadyRetried(uri.toString())
         when (errors.failed(uri.toString(), p.hasNextMediaItem())) {
             StreamErrors.Step.SKIP -> {
-                log("skipped ${t.title}: its file is gone")
+                log("skipped ${t.title}: $why")
                 android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, t.title), android.widget.Toast.LENGTH_SHORT).show()
                 p.seekToNextMediaItem(); p.prepare(); p.play()
             }
             else -> {
-                log("stopped on ${t.title}: its file is gone, and the songs after it failed too or none follows")
+                log("stopped on ${t.title}: $why, and the songs after it failed too or none follows")
                 android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
             }
         }

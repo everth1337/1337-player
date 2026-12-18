@@ -140,6 +140,11 @@ object OfflineStore {
         root = dir
         tracks.clear()
         audioDir.mkdirs(); coverDir.mkdirs()
+        // Partial files of a download the process did not survive (killed, force-stopped): their
+        // `finally` never ran, and temp names are random, so nothing would ever reuse or delete them.
+        // Only old ones: a download running right now (an account switch reloads) keeps its file.
+        val staleBefore = System.currentTimeMillis() - 60 * 60 * 1000L
+        File(root, "tmp").listFiles()?.forEach { if (it.isFile && it.lastModified() < staleBefore) it.delete() }
         // The index lists only finished files; anything else in the folders is a leftover.
         // An index that cannot be read fully is never trusted to delete anything: the last
         // good copy is used instead, and if that fails too the files are all kept. Only the

@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackSectionsTest {
-    @Test fun onlyAnUnambiguousArtistWithRecognizedTagsGetsGenres() {
+    @Test fun anArtistFoundByNameOrAliasGetsItsRecognizedGenres() {
         val source = JSONArray("""
             [
               {"id":"1","name":"Fixture Artist","tags":[
@@ -17,13 +17,29 @@ class TrackSectionsTest {
               ]},
               {"id":"2","name":"Equal Name","tags":[{"name":"rock","count":9}]},
               {"id":"3","name":"Equal Name","tags":[{"name":"j-pop","count":3}]},
-              {"id":"4","name":"Missing Name Collective","tags":[{"name":"pop","count":3}]}
+              {"id":"4","name":"Missing Name Collective","tags":[{"name":"pop","count":3}]},
+              {"id":"5","name":"\u7c73\u6d25\u7384\u5e2b","aliases":[{"name":"Kenshi Yonezu"}],"tags":[{"name":"j-pop","count":4}]},
+              {"id":"6","name":"Guns N\u2019 Roses","tags":[{"name":"hard rock","count":5}]}
             ]
         """.trimIndent())
-        val genres = ArtistGenres.classify(listOf("FIXTURE ARTIST", "Equal Name", "Missing Name"), source)
+        val genres = ArtistGenres.classify(
+            listOf("FIXTURE ARTIST", "Equal Name", "Missing Name", "Kenshi Yonezu", "Guns N' Roses"), source)
         assertEquals(listOf("J-pop", "Pop"), genres["fixture artist"])
-        assertEquals(emptyList<String>(), genres["equal name"])
-        assertEquals(emptyList<String>(), genres["missing name"])
+        // Two artists of the same name: the best known one (most tag votes), not "no genre".
+        assertEquals(listOf("Rock"), genres["equal name"])
+        // Not found: null, so it is not kept and the next lookup tries it again.
+        assertEquals(null, genres["missing name"])
+        assertTrue(genres.containsKey("missing name"))
+        assertEquals(listOf("J-pop"), genres["kenshi yonezu"])
+        assertEquals(listOf("Rock"), genres["guns n' roses"])
+    }
+
+    @Test fun aChosenSectionSurvivesSavingAndRestoring() {
+        val section = TrackSection(SectionKind.GENRE, "R&B / Soul")
+        val scope = androidx.compose.runtime.saveable.SaverScope { true }
+        val saved = with(TrackSectionSaver) { scope.save(section) }!!
+        assertEquals(section, TrackSectionSaver.restore(saved))
+        assertEquals(null, with(TrackSectionSaver) { scope.save(null) })
     }
 
     @Test fun genreAndArtistSectionsIncludeOnlyTheirMembers() {

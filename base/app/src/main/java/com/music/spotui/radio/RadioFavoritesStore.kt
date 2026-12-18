@@ -1,6 +1,7 @@
 package com.music.spotui.radio
 
 import android.content.Context
+import com.music.spotui.data.writeTextSafely
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import kotlinx.coroutines.CoroutineScope
@@ -64,8 +65,9 @@ object RadioFavoritesStore {
         synchronized(lock) {
             change()
             val f = file ?: return
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            runCatching { tmp.writeText(write()); tmp.renameTo(f) }
+            // The shared safe write: a plain rename over an existing file fails on some file systems,
+            // which silently kept only the first favorite on disk.
+            runCatching { writeTextSafely(f, write()) }
         }
     }
 

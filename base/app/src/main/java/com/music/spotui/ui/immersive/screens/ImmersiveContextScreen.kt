@@ -4,6 +4,7 @@
  */
 package com.music.spotui.ui.immersive.screens
 
+import com.music.spotui.ui.components.TrackSectionSaver
 import com.music.spotui.ui.immersive.shell.immersiveGlassSurface
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import android.widget.Toast
@@ -395,7 +396,7 @@ private fun ImmersiveContextContent(navController: NavController, vm: ContextVie
     // (a search letter, the "×" of the search), and keys remembered apart from them were one list
     // behind (a list that grows on the "×" ran out of keys: a crash). Rows that move are keyed by
     // their own id, which goes with them wherever they are put.
-    var section by remember(p.uri) { mutableStateOf<TrackSection?>(null) }
+    var section by rememberSaveable(p.uri, stateSaver = TrackSectionSaver) { mutableStateOf<TrackSection?>(null) }
     val tags by ArtistGenres.tags.collectAsState()
     val shown by remember(p, find, sort, reordering) {
         derivedStateOf {

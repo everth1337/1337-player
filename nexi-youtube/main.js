@@ -443,6 +443,9 @@
         if (!track || !track.title || !artistNames(track).length || !(track.durationMs > 0)) return [];
         WAITED = 0; NOTED = false;
         var end = Date.now() + 25000, list = queries(track), tried = {}, currentSession = null;
+        // Nexi: a request that failed (timeout, HTTP 5xx/403, a dropped connection) is not "no such
+        // song": the host must try again later instead of marking the song unavailable for good.
+        var transient = false, budgetOut = false;
         // ランキングは同一リクエストでも揺れる(カラオケ群に公式曲が隠れたり隠れなかったり)。
         // 1巡目の後、予算が許す限り2巡目を回す。
         for (var pass = 0; pass < 2; pass++) {
@@ -469,7 +472,8 @@
                     } catch (e) {
                         myspoti.log(T('Search or fetch failed: ', '検索・取得に失敗しました: ') + scrub(e.message || e));
                         if (/rate limited|requests in a minute|HTTP 429|レート制限/.test(String(e.message || e))) return rateLimited();
-                        if (e.message === BUDGET) { pass = 2; l = langs.length; q = list.length; }
+                        if (e.message === BUDGET) { budgetOut = true; pass = 2; l = langs.length; q = list.length; }
+                        else transient = true;
                         if (String(e.message || e).indexOf('rate limited') >= 0) { pass = 2; l = langs.length; q = list.length; }
                     }
                 }
@@ -479,6 +483,12 @@
         // 本体はこれを「答えられなかった」として後で再試行する(誤って見つからない扱いにならない)。
         if (WAITED >= 13000 || (NOTED && balance() <= 0)) {
             return rateLimited();
+        }
+        // The time ran out before any candidate was even tried (a slow network), or a request failed:
+        // the answer is unknown, not "not found".
+        if (transient || (budgetOut && !Object.keys(tried).length)) {
+            myspoti.log(T('YouTube Music did not answer; the song will be tried again later', 'YouTube Musicが応答しません。後で再試行します'));
+            return { outcome: 'network', detail: T('YouTube Music did not answer', 'YouTube Musicが応答しません') };
         }
         myspoti.log(Object.keys(tried).length ? T('Found matching candidates but could not fetch the audio', '一致候補はありましたが、音源を取得できませんでした') :
             T('No official song matched beyond doubt', '厳密に一致する公式楽曲が見つかりませんでした'));

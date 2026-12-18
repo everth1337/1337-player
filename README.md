@@ -58,7 +58,7 @@
 | Проект | Роль | Лицензия / источник |
 | --- | --- | --- |
 | Myspoti | Основной Android-клиент, каталог, движок, плагины | [GPL-3.0](https://github.com/kota-zo/myspoti) |
-| YouTube Music Download Helper, y-exe | Встроенный источник AAC/M4A, локальная версия `1.0.4-nexi.2` | [GPL-3.0](https://github.com/y-exe/myspoti-youtube-music), изменённые исходники в [nexi-youtube](nexi-youtube) |
+| YouTube Music Download Helper, y-exe | Встроенный источник AAC/M4A, локальная версия `1.0.4-nexi.3` | [GPL-3.0](https://github.com/y-exe/myspoti-youtube-music), изменённые исходники в [nexi-youtube](nexi-youtube) |
 | Lyrics Romanizer, Illumye | Встроенная локальная романизация, версия `0.4.0` | [GPL-3.0](https://github.com/Illumye/myspoti-romanizer), полный архив в [third-party](third-party) |
 | Nexi Audius | Дополнительное расширение для записей, открытых автором для скачивания | [Исходники](nexi-audius), не установлено автоматически |
 | Kotlin, Jetpack Compose, Media3, OkHttp, Rhino и другие | Язык, UI, воспроизведение, сеть и среда расширений | Версии в [Gradle catalog](base/gradle/libs.versions.toml), лицензии в [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) |

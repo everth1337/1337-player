@@ -1,8 +1,8 @@
 {
   "id": "net.yexe.myspoti.youtubemusic",
   "name": "YouTube Music Download Helper",
-  "version": "1.0.4-nexi.2",
-  "versionCode": 13,
+  "version": "1.0.4-nexi.3",
+  "versionCode": 14,
   "author": "y-exe",
   "description": "Matches a track's title, artist and length against YouTube Music's official catalog — searching in the song's own script — and saves its original AAC/M4A audio.",
   "homepage": "https://github.com/y-exe/myspoti-youtube-music",
@@ -13,7 +13,7 @@
     "multilingual"
   ],
   "minAppVersion": "2.0.2-beta.4",
-  "changelog": "1337 Player patch: page redirects do not disable the source; request limits return a structured 60-second cooldown instead of a script error. Search, matching and audio validation remain required.",
+  "changelog": "1337 Player patch: page redirects do not disable the source; request limits return a structured 60-second cooldown instead of a script error; a failed request (timeout, HTTP 5xx/403) means 'try again later', not 'not found'. Search, matching and audio validation remain required.",
   "actions": [
     {
       "name": "download.source",

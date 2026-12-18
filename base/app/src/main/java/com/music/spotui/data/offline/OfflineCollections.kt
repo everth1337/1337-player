@@ -155,7 +155,12 @@ object OfflineCollections {
         collections[page.uri] = c.copy(name = page.name, trackIds = ids, syncedAt = System.currentTimeMillis())
         save()
         keepPage(page)
-        val missing = songs.filter { !OfflineStore.isDownloaded(it.spotifyTrackId) && OfflineStore.status[it.spotifyTrackId] == null }
+        // A song that failed (a source down, a network error) is tried again by the next sync; one in the
+        // queue or one no source has is not.
+        val missing = songs.filter {
+            !OfflineStore.isDownloaded(it.spotifyTrackId) &&
+                OfflineStore.status[it.spotifyTrackId].let { s -> s == null || s == OfflineStatus.Failed }
+        }
         if (missing.isNotEmpty()) OfflineDownloader.enqueue(missing, com.music.spotui.data.preferences.DownloadQuality.saved(c.quality), auto = true)
         gone.filterNot { isKept(it) || isEpisodeKey(it) }.forEach { OfflineDownloader.remove(it) }
         if (missing.isNotEmpty() || gone.isNotEmpty()) Log.i(TAG, "${page.name}: +${missing.size} -${gone.size}")

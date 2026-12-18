@@ -1,5 +1,6 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.components.TrackSectionSaver
 import com.music.spotui.ui.components.widePressable
 import com.music.spotui.ui.theme.AppDestructive
 import com.music.spotui.ui.theme.headerTint
@@ -85,7 +86,7 @@ fun DownloadsScreen(navController: NavController) {
     val context = LocalContext.current
     val title = stringResource(R.string.collection_downloaded)
     var order by remember { mutableStateOf(TrackOrder.load(context, TrackOrder.DOWNLOADS)) }
-    var section by remember { mutableStateOf<TrackSection?>(null) }
+    var section by rememberSaveable(stateSaver = TrackSectionSaver) { mutableStateOf<TrackSection?>(null) }
     val tags by ArtistGenres.tags.collectAsState()
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showLists by rememberSaveable { mutableStateOf(false) }
@@ -116,6 +117,7 @@ fun DownloadsScreen(navController: NavController) {
             }
         }
     }
+    val failedCount by remember { derivedStateOf { waiting.count { OfflineStore.status[it.trackId] == OfflineStatus.Failed } } }
     val np by SongPlayer.nowPlaying
     val playingHere = LocalPlayer.active.value && LocalPlayer.contextUri == TrackOrder.DOWNLOADS && !restart
     var menuSong by remember { mutableStateOf<SongsModel?>(null) }
@@ -226,6 +228,21 @@ fun DownloadsScreen(navController: NavController) {
                     Spacer(Modifier.width(12.dp))
                     Icon(Icons.Default.Close, stringResource(R.string.downloads_stop_all_title),
                         tint = AppText.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                }
+            }
+            // Every failed song back into the queue at once, instead of a tap on each.
+            if (showQueue && failedCount > 0) item(key = "retry_failed") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(8.dp)).background(tone(0xFF2A2A2A))
+                        .pressable(0.98f) { OfflineDownloader.retryFailed() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.downloads_retry_failed_title, failedCount), color = AppText, fontSize = 14.sp)
+                        Text(stringResource(R.string.downloads_retry_failed_detail), color = AppMuted, fontSize = 12.sp)
+                    }
                 }
             }
             // Songs still on their way (or that could not be downloaded).

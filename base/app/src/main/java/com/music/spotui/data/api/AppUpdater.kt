@@ -55,6 +55,27 @@ object AppUpdater {
 
     /** Downloads [release]'s APK, then starts the install. Updates [state] as it goes. */
     suspend fun update(context: Context, release: UpdateChecker.Release) {
+        // A double tap, or a tap and the return from the permission page in the same moment: one
+        // run only (the second used to delete the file the first one was writing).
+        if (!updating.compareAndSet(false, true)) return
+        try { updateOnce(context, release) } finally { updating.set(false) }
+    }
+
+    private val updating = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * The installer's confirmation, kept to be shown again: Android does not open it while the app
+     * is in the background (left during the download), and the update card then waited forever.
+     */
+    @Volatile private var confirm: Intent? = null
+
+    /** Opens the installer's confirmation again; false when there is none to open. */
+    fun showConfirmation(context: Context): Boolean {
+        val c = confirm ?: return false
+        return runCatching { context.startActivity(Intent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
+    private suspend fun updateOnce(context: Context, release: UpdateChecker.Release) {
         val app = context.applicationContext
         if (!canInstall(app)) { _state.value = State.NeedsPermission; return }
         _state.value = State.Downloading(-1f)
@@ -71,7 +92,7 @@ object AppUpdater {
         }
     }
 
-    fun reset() { _state.value = State.Idle }
+    fun reset() { confirm = null; _state.value = State.Idle }
 
     /** No release of this app comes near it; a bigger answer is not an APK of ours. */
     private const val MAX_APK_BYTES = 200L * 1024 * 1024
@@ -147,14 +168,15 @@ object AppUpdater {
                     @Suppress("DEPRECATION")
                     val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                         else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                    confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    AppUpdater.confirm = confirm
+                    confirm?.let { runCatching { context.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                 }
                 // On success this process is replaced by the new version.
-                PackageInstaller.STATUS_SUCCESS -> _state.value = State.Idle
-                PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = State.Idle
-                else -> _state.value = State.Failed(
+                PackageInstaller.STATUS_SUCCESS -> reset()
+                PackageInstaller.STATUS_FAILURE_ABORTED -> reset()
+                else -> AppUpdater.confirm = null.also { _state.value = State.Failed(
                     intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "install status $status",
-                )
+                ) }
             }
         }
     }

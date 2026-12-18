@@ -155,6 +155,9 @@ class PlaybackService : MediaBrowserServiceCompat() {
         startForegroundSafely(build(info), always = true)
         MediaButtonReceiver.handleIntent(session, intent)
         if (info != null) show(info)
+        // Nothing to show (signed out, a fresh install, no last song) and the button press brought no
+        // state either: the blank notification must not stay for good.
+        else { handler.removeCallbacks(leaveIfEmpty); handler.postDelayed(leaveIfEmpty, EMPTY_GRACE_MS) }
         // The paused notification was swiped away: leave the foreground with it.
         if (info?.playing != true && isStop(intent)) {
             handler.removeCallbacks(leaveForeground)
@@ -420,6 +423,15 @@ class PlaybackService : MediaBrowserServiceCompat() {
      * Leaves the foreground only after a real pause, never between two songs; the locks go with it
      * (see [show]).
      */
+    private val leaveIfEmpty = Runnable {
+        if (current != null) return@Runnable
+        holdLocks(false)
+        if (foreground) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            foreground = false
+        }
+    }
+
     private val leaveForeground = Runnable {
         if (current?.makesSound == true) return@Runnable
         holdLocks(false)
@@ -711,6 +723,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         internal fun statusPosition(): Long = current?.positionMs ?: 0L
 
         private const val PAUSE_GRACE_MS = 60_000L
+        /** A start with no state to show: the blank notification goes if none arrives by then. */
+        private const val EMPTY_GRACE_MS = 5_000L
         /** A state that did not change is republished at most that often (see [update]). */
         private const val POSITION_REPUSH_MS = 10_000L
 

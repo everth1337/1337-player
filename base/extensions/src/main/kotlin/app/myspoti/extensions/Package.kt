@@ -19,7 +19,8 @@ class ExtensionPackage(val manifest: Manifest, val script: String, val icon: Byt
 
     companion object {
         const val MAX_ZIP = 2 * 1024 * 1024
-        const val MAX_SCRIPT = 1024 * 1024
+        // The bundled Lyrics Romanizer is already ~1 MB (its dictionary): room for its next versions.
+        const val MAX_SCRIPT = 2 * 1024 * 1024
         const val MAX_ICON = 256 * 1024
         private val KEPT = setOf("manifest.json", "icon.png", "LICENSE", "LICENSE.txt", "README.md")
 
@@ -43,7 +44,7 @@ class ExtensionPackage(val manifest: Manifest, val script: String, val icon: Byt
                 .getOrElse { throw ExtensionException("manifest.json: ${it.message?.lineSequence()?.firstOrNull()}") }
             manifest.problems().takeIf { it.isNotEmpty() }?.let { throw ExtensionException("manifest.json: " + it.joinToString("; ")) }
             val script = files[manifest.main] ?: throw ExtensionException("${manifest.main} (main) is not in the package")
-            if (script.size > MAX_SCRIPT) throw ExtensionException("${manifest.main} larger than 1 MB")
+            if (script.size > MAX_SCRIPT) throw ExtensionException("${manifest.main} larger than 2 MB")
             val iconName = manifest.icon ?: "icon.png"
             if (manifest.icon != null && iconName !in files) throw ExtensionException("$iconName (icon) is not in the package")
             val icon = files[iconName]?.also { if (it.size > MAX_ICON) throw ExtensionException("$iconName larger than 256 KB") }

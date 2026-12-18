@@ -27,6 +27,8 @@ class DownloadForegroundService : Service() {
         override fun run() {
             val left = OfflineDownloader.pendingCount()
             if (left == 0 || OfflineDownloader.backgroundPaused) {
+                // Not "running" from here: a song queued before onDestroy must start the service again.
+                running = false
                 stopSelf()
                 return
             }
@@ -37,6 +39,7 @@ class DownloadForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL,
             getString(R.string.player_download_channel), NotificationManager.IMPORTANCE_LOW))
@@ -52,6 +55,7 @@ class DownloadForegroundService : Service() {
         } catch (e: RuntimeException) {
             Log.w(TAG, "Foreground download start refused: ${e.javaClass.simpleName}")
             OfflineDownloader.pauseForSystem()
+            running = false
             stopSelf()
         }
     }
@@ -71,6 +75,7 @@ class DownloadForegroundService : Service() {
         OfflineDownloader.pauseForSystem()
         handler.removeCallbacks(update)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        running = false
         stopSelf()
         val notice = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -81,6 +86,7 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         handler.removeCallbacksAndMessages(null)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -114,8 +120,14 @@ class DownloadForegroundService : Service() {
         private const val PAUSED_ID = 1337002
         private const val STOP = "app.nexi.player.STOP_DOWNLOADS"
 
+        /** The service is up (created, not destroyed yet): its own loop picks up newly queued songs. */
+        @Volatile private var running = false
+
         fun ensureStarted(context: Context) {
             if (OfflineDownloader.backgroundPaused || OfflineDownloader.pendingCount() == 0) return
+            // Already running: a second start from the background (a list sync on Wi-Fi coming back)
+            // could be refused by Android, and the refusal used to pause the whole running queue.
+            if (running) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, DownloadForegroundService::class.java))
                 context.getSystemService(NotificationManager::class.java).cancel(PAUSED_ID)

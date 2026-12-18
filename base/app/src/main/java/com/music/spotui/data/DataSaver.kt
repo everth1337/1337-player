@@ -54,19 +54,38 @@ object DataSaver {
         }
     }
 
+    private fun notMetered(caps: NetworkCapabilities) =
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            (android.os.Build.VERSION.SDK_INT >= 30 && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED))
+
+    /**
+     * Whether the network with [caps] costs data. A VPN says it is metered unless its app states
+     * otherwise, even over home Wi-Fi, which kept list syncs waiting for Wi-Fi for good and showed
+     * the mobile-data warning on every download: under a VPN, the real networks decide.
+     */
+    @Suppress("DEPRECATION")
+    private fun meteredOf(cm: ConnectivityManager, caps: NetworkCapabilities?): Boolean {
+        if (caps == null) return cm.isActiveNetworkMetered
+        if (notMetered(caps)) return false
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true
+        val under = runCatching { cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) } }.getOrDefault(emptyList())
+            .filter { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+        return under.none { notMetered(it) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
+    }
+
     fun init(c: Context) {
         if (context != null) return
         val app = c.applicationContext
         context = app
         enabled = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
-        metered = cm.isActiveNetworkMetered
+        metered = meteredOf(cm, cm.getNetworkCapabilities(cm.activeNetwork))
         wasActive = active
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val was = metered
-                    metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    metered = meteredOf(cm, caps)
                     if (was && !metered) com.music.spotui.data.offline.OfflineCollections.onUnmetered(app)
                     // Wi-Fi and mobile data each have their own streaming level.
                     if (was != metered) { com.music.spotui.data.preferences.applyStreamingQuality(app); com.music.spotui.extensions.Extensions.networkChanged() }
@@ -74,7 +93,7 @@ object DataSaver {
                 }
                 override fun onLost(network: Network) {
                     val was = metered
-                    metered = cm.isActiveNetworkMetered
+                    metered = meteredOf(cm, cm.getNetworkCapabilities(cm.activeNetwork))
                     if (was != metered) { com.music.spotui.data.preferences.applyStreamingQuality(app); com.music.spotui.extensions.Extensions.networkChanged() }
                     changed()
                 }

@@ -5,12 +5,13 @@ const assert = require('node:assert/strict');
 let hook;
 let data = [];
 let ok = true;
+let status = 200;
 let lastUrl;
 vm.runInNewContext(fs.readFileSync(__dirname + '/main.js', 'utf8'), {
   myspoti: {
     provide(name, fn) { assert.equal(name, 'download-source'); hook = fn; },
     query(values) { return new URLSearchParams(values).toString(); },
-    http: { get(url) { lastUrl = url; return { ok, json: () => ({ data }) }; } },
+    http: { get(url) { lastUrl = url; return { ok, status, json: () => ({ data }) }; } },
   },
 });
 const track = { title: 'Signal', artist: 'Nexi', durationMs: 180000 };
@@ -38,5 +39,11 @@ assert.equal(hook({ ...track, artist: 'A & B', artists: ['Nexi'] }).length, 1);
 assert.equal(hook({ ...track, durationMs: 0 }), null);
 assert.equal(hook({ ...track, title: '' }), null);
 ok = false;
+status = 404;
 assert.equal(hook(track), null);
-console.log('Audius source: 19 matching, access, input and failure checks passed.');
+// Busy or failing: tried again later, not "no such song".
+status = 429;
+assert.equal(hook(track).outcome, 'rate-limited');
+status = 503;
+assert.equal(hook(track).outcome, 'server-down');
+console.log('Audius source: 21 matching, access, input and failure checks passed.');

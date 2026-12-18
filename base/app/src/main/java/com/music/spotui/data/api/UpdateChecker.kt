@@ -50,8 +50,15 @@ object UpdateChecker {
      * successful check is less than [INTERVAL_MS] old; a failed one is retried after [RETRY_MS]
      * and never erases the release already known.
      */
+    /**
+     * The repository to check, none for a ".dev" build: it has another package name and the debug
+     * key, so a release APK can never install over it, and every check ended in "update failed".
+     */
+    private fun updateRepo(context: Context): String =
+        if (context.packageName.endsWith(".dev")) "" else BuildConfig.UPDATE_REPO
+
     suspend fun check(context: Context, manual: Boolean = false): Release? = withContext(Dispatchers.IO) {
-        val repo = BuildConfig.UPDATE_REPO
+        val repo = updateRepo(context)
         if (repo.isBlank()) return@withContext null
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
@@ -65,7 +72,7 @@ object UpdateChecker {
      * cache, and says what happened.
      */
     suspend fun refresh(context: Context): Outcome = withContext(Dispatchers.IO) {
-        val repo = BuildConfig.UPDATE_REPO
+        val repo = updateRepo(context)
         if (repo.isBlank()) return@withContext Outcome.UpToDate
         val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
         val result = fetch(repo, force = true)

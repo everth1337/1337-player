@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.components.TrackSectionSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.music.spotui.ui.components.titleMarquee
 import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.ui.theme.AppDestructive
@@ -776,7 +778,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     // the rows in one derived state: the list re-reads its rows outside composition (a like, a
     // search letter), and keys remembered apart from them could be one list behind (a crash).
     // Rows that move are keyed by their own id, which goes with them wherever they are put.
-    var section by remember(p.uri) { mutableStateOf<TrackSection?>(null) }
+    var section by rememberSaveable(p.uri, stateSaver = TrackSectionSaver) { mutableStateOf<TrackSection?>(null) }
     val tags by ArtistGenres.tags.collectAsState()
     val shown by remember(p, find, sort, reordering) {
         derivedStateOf {

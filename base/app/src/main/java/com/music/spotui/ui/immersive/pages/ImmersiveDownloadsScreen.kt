@@ -1,5 +1,6 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.components.TrackSectionSaver
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -85,7 +86,7 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
     val context = LocalContext.current
     val title = stringResource(R.string.collection_downloaded)
     var order by remember { mutableStateOf(TrackOrder.load(context, TrackOrder.DOWNLOADS)) }
-    var section by remember { mutableStateOf<TrackSection?>(null) }
+    var section by rememberSaveable(stateSaver = TrackSectionSaver) { mutableStateOf<TrackSection?>(null) }
     val tags by ArtistGenres.tags.collectAsState()
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var restart by rememberSaveable { mutableStateOf(false) }
@@ -105,6 +106,7 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
         val s = OfflineStore.status[it.trackId]
         s == OfflineStatus.Queued || s is OfflineStatus.Downloading
     }
+    val failedCount = waiting.count { OfflineStore.status[it.trackId] == OfflineStatus.Failed }
     val np by SongPlayer.nowPlaying
     val playingHere = LocalPlayer.active.value && LocalPlayer.contextUri == TrackOrder.DOWNLOADS && !restart
     var menuSong by remember { mutableStateOf<SongsModel?>(null) }
@@ -230,6 +232,14 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                         detail = stringResource(R.string.downloads_stop_all_detail),
                         icon = true,
                         onClick = { Haptics.click(); OfflineDownloader.stopAll() },
+                    )
+                }
+                // Every failed song back into the queue at once, instead of a tap on each.
+                if (showQueue && failedCount > 0) item(key = "retry_failed") {
+                    NoticeCard(
+                        title = stringResource(R.string.downloads_retry_failed_title, failedCount),
+                        detail = stringResource(R.string.downloads_retry_failed_detail),
+                        onClick = { Haptics.click(); OfflineDownloader.retryFailed() },
                     )
                 }
                 // Songs still on their way (or that could not be downloaded).

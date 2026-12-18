@@ -331,7 +331,9 @@ private fun UpdatePrompt() {
         is com.music.spotui.data.api.AppUpdater.State.Failed -> res.getString(app.myspoti.engine.R.string.update_failed, s.message)
         com.music.spotui.data.api.AppUpdater.State.Idle -> null
     }
-    val busy = state is com.music.spotui.data.api.AppUpdater.State.Downloading || state == com.music.spotui.data.api.AppUpdater.State.Installing
+    // Waiting for the installer's confirmation is not busy: "Later" closes the card (the confirmation
+    // may never have opened, the app being in the background), "Update" opens the confirmation again.
+    val busy = state is com.music.spotui.data.api.AppUpdater.State.Downloading
     UpdateDialog(
         version = r.version,
         notes = r.notes,
@@ -345,6 +347,8 @@ private fun UpdatePrompt() {
         onUpdate = {
             when {
                 busy -> Unit
+                state == com.music.spotui.data.api.AppUpdater.State.Installing ->
+                    if (!updater.showConfirmation(context)) start()
                 // A release without an APK: its page, as before.
                 r.apkUrl.isBlank() -> {
                     release = null

@@ -27,7 +27,8 @@ internal fun DownloadSortButton(order: TrackOrder, onChange: (TrackOrder) -> Uni
                 val label = stringResource(if (option == TrackSort.ADDED) R.string.track_sort_downloaded else option.label)
                 DropdownMenuItem(
                     text = { Text(if (option == order.sort) "✓  $label" else label) },
-                    onClick = { onChange(TrackOrder(option)); open = false },
+                    // The sort already chosen turns its direction round, as in the other lists' sort menus.
+                    onClick = { onChange(if (option == order.sort) order.copy(reversed = !order.reversed) else TrackOrder(option)); open = false },
                 )
             }
             DropdownMenuItem(

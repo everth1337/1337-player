@@ -8,6 +8,9 @@ myspoti.provide("download-source", function (track) {
     if (!track.title || !track.artist || !(track.durationMs > 0)) return null;
     var response = myspoti.http.get("https://api.audius.co/v1/tracks/search?" +
         myspoti.query({ query: track.artist + " " + track.title, limit: 25 }));
+    // A busy or failing service is not "no such song": the host tries again later.
+    if (response.status === 429) return { outcome: "rate-limited", retryAfterMs: 60000 };
+    if (response.status >= 500) return { outcome: "server-down", retryAfterMs: 5 * 60000 };
     if (!response.ok) return null;
 
     var expectedTitle = nameKey(track.title);

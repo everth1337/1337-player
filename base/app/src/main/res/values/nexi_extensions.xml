@@ -40,4 +40,6 @@
     <string name="nexi_extension_loading">Preparing…</string>
     <string name="nexi_romanization">Show Latin readings</string>
     <string name="nexi_download_hint">For AAC downloads, choose the small file size in download quality. Wait for the download to finish before going offline. Music comes from the selected source, not Spotify.</string>
+    <string name="downloads_retry_failed_title">Retry failed downloads (%1$d)</string>
+    <string name="downloads_retry_failed_detail">Songs whose source did not answer go back into the queue.</string>
 </resources>

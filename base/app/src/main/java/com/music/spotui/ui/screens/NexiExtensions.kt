@@ -44,7 +44,7 @@ private data class NexiPick(val id: String, val name: String, val description: I
 
 private val picks = listOf(
     NexiPick("net.yexe.myspoti.youtubemusic", "YouTube Music Download Helper", R.string.nexi_youtube_description,
-        "youtube.zip", "y-exe/myspoti-youtube-music", null, 13),
+        "youtube.zip", "y-exe/myspoti-youtube-music", null, 14),
     NexiPick("io.github.illumye.romanizer", "Lyrics Romanizer", R.string.nexi_romanizer_description,
         "romanizer.zip", "Illumye/myspoti-romanizer", "v0.4.0", 400),
 )

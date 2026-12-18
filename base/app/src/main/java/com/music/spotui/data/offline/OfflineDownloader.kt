@@ -65,10 +65,12 @@ object OfflineDownloader {
         val coverUrl: String,
         /** The quality chosen for this download ([DownloadQuality.name]); empty = the setting. */
         val quality: String = "",
+        /** Queued by the app (a downloaded list keeping in step): waits for Wi-Fi, never mobile data. */
+        val auto: Boolean = false,
     ) {
         fun toJson(): JSONObject = JSONObject().put("id", trackId).put("title", title).put("artist", artist)
             .put("album", album).put("albumId", albumId).put("duration", durationMs).put("cover", coverUrl)
-            .put("quality", quality)
+            .put("quality", quality).put("auto", auto)
 
         companion object {
             fun of(s: SongsModel) = Request(
@@ -78,6 +80,7 @@ object OfflineDownloader {
             fun fromJson(o: JSONObject) = Request(
                 o.getString("id"), o.optString("title"), o.optString("artist"), o.optString("album"),
                 o.optString("albumId"), o.optLong("duration"), o.optString("cover"), o.optString("quality"),
+                o.optBoolean("auto"),
             )
         }
     }
@@ -94,6 +97,12 @@ object OfflineDownloader {
     /** Requests not finished yet, in order (persisted: a restart resumes them). */
     private val pending = LinkedHashMap<String, Request>()
     private val running = ConcurrentHashMap<String, Job>()
+    /**
+     * Songs cancelled or removed by the user (or a list sync) while their download may still be in
+     * its non-cancellable last step: the finished file is deleted instead of being indexed, which
+     * would leave it on disk owned by no list. A new enqueue of the song clears its mark.
+     */
+    private val discarded: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile private var started = false
     @Volatile var backgroundPaused = false
         private set
@@ -178,7 +187,7 @@ object OfflineDownloader {
         val q = quality?.let { com.music.spotui.data.preferences.DownloadQuality.saved(it.name) }?.name.orEmpty()
         // Episodes go to PodcastDownloader: their id is no track id, so the download-source lookup
         // would 404 (or worse, match an unrelated recording by title).
-        enqueueAll(songs.filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }.map { Request.of(it).copy(quality = q) })
+        enqueueAll(songs.filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }.map { Request.of(it).copy(quality = q, auto = auto) })
     }
 
     private fun enqueueAll(list: List<Request>) {
@@ -190,8 +199,11 @@ object OfflineDownloader {
             }.also { if (it.isNotEmpty()) savePending() }
         }
         if (added.isEmpty()) return
+        added.forEach { discarded.remove(it.trackId) }
         scope.launch(Dispatchers.Main) {
-            added.forEach { requests[it.trackId] = it; OfflineStore.status[it.trackId] = OfflineStatus.Queued }
+            // A cancel in between (same frame as the tap) already took it out: not shown "Queued" forever.
+            val still = synchronized(pending) { added.filter { pending.containsKey(it.trackId) } }
+            still.forEach { requests[it.trackId] = it; OfflineStore.status[it.trackId] = OfflineStatus.Queued }
         }
         start()
         DownloadForegroundService.ensureStarted(Graph.app)
@@ -215,7 +227,7 @@ object OfflineDownloader {
     /** Stops a queued or running download (and forgets a failed one). */
     fun cancel(trackId: String) {
         synchronized(pending) { if (pending.remove(trackId) != null) savePending() }
-        running.remove(trackId)?.cancel()
+        running.remove(trackId)?.let { discarded.add(trackId); it.cancel() }
         OfflineStore.status.remove(trackId)
         requests.remove(trackId)
     }
@@ -238,10 +250,16 @@ object OfflineDownloader {
         }
     }
 
+    /** Tries every failed song again (a source that was down, a dropped connection); unavailable ones stay. */
+    fun retryFailed() {
+        // Asked for by the user: no longer automatic (which would drop it on mobile data).
+        enqueueAll(requests.values.filter { OfflineStore.status[it.trackId] == OfflineStatus.Failed }.map { it.copy(auto = false) })
+    }
+
     /** Tries a failed song again. */
     fun retry(trackId: String) {
         val r = requests[trackId] ?: return
-        enqueueAll(listOf(r))
+        enqueueAll(listOf(r.copy(auto = false)))
     }
 
     /** Removes the song: the file if downloaded, else its download. */
@@ -253,6 +271,9 @@ object OfflineDownloader {
 
     fun removeAll() {
         val ids = synchronized(pending) { pending.keys.toList().also { pending.clear(); savePending() } }
+        // Marked before the cancel: a running song is still in `pending`, so the loop below takes
+        // it out of `running`, and one in its last step would otherwise be indexed after the wipe.
+        discarded.addAll(running.keys)
         ids.forEach { running.remove(it)?.cancel() }
         running.values.forEach { it.cancel() }
         requests.clear()
@@ -282,6 +303,14 @@ object OfflineDownloader {
             kotlinx.coroutines.delay(5_000)
             if (synchronized(pending) { !pending.containsKey(r.trackId) }) return
         }
+        // An automatic download (list sync) queued on Wi-Fi never goes on over mobile data once the
+        // phone has left it: it is dropped from the queue and the next sync on Wi-Fi asks for it again.
+        if (r.auto && com.music.spotui.data.DataSaver.metered) {
+            synchronized(pending) { pending.remove(r.trackId); savePending() }
+            withContext(Dispatchers.Main) { OfflineStore.status.remove(r.trackId); requests.remove(r.trackId) }
+            OfflineCollections.waitForWifi()
+            return
+        }
         val epoch = pauseEpoch.get()
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             var by = emptyList<String>()
@@ -289,6 +318,12 @@ object OfflineDownloader {
                 if (backgroundPaused || pauseEpoch.get() != epoch) throw CancellationException("Downloads paused by Android")
                 setStatus(r.trackId, OfflineStatus.Downloading(-1f))
                 val t = download(r)
+                if (discarded.remove(r.trackId)) {
+                    // Cancelled or removed during the last, non-cancellable step: not kept.
+                    File(OfflineStore.audioDir, t.file).delete()
+                    if (t.cover.isNotBlank()) File(OfflineStore.coverDir, t.cover).delete()
+                    throw CancellationException("Download removed while finishing")
+                }
                 // Already on the IO scope: the index rewrite stays off the main thread.
                 OfflineStore.add(t)
                 withContext(Dispatchers.Main) { requests.remove(r.trackId) }

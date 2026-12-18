@@ -1306,7 +1306,11 @@ object SongPlayer {
      * at the pick does). False: it cannot (no Spotify id, data saver), the caller skips it.
      */
     fun playUnavailableOnSpotify(t: com.music.spotui.data.local.LocalTrack, positionMs: Long): Boolean =
-        playLocalOnSpotify(t, positionMs, "not available from extensions")
+        // Offline Spotify cannot stream it either, and handing over would drop the local queue, whose
+        // downloaded songs still play: the local player skips this one instead. (A source the user
+        // picks by hand still goes to Spotify, which may have it in its own downloads.)
+        com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app) &&
+            playLocalOnSpotify(t, positionMs, "not available from extensions")
 
     private fun playLocalOnSpotify(t: com.music.spotui.data.local.LocalTrack, positionMs: Long, why: String): Boolean {
         val id = streamedTrackId(t)
@@ -2145,8 +2149,11 @@ object SongPlayer {
     fun setShuffle(on: Boolean) {
         Haptics.toggle(on)
         // Neither of these has a page state to bring the news to the media session.
-        if (LocalPlayer.active.value) LocalPlayer.setShuffle(on)
-        else if (!AppShuffle.toggle(on)) { setPageShuffle(on); return }
+        if (LocalPlayer.active.value) {
+            LocalPlayer.setShuffle(on)
+            // The in-app button reads this state, which no page updates while the local player plays.
+            boundState?.shuffle?.value = LocalPlayer.shuffled
+        } else if (!AppShuffle.toggle(on)) { setPageShuffle(on); return }
         pushNotification(null, boundState?.likeState?.value ?: false)
     }
 

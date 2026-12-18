@@ -19,7 +19,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,9 +28,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.myspoti.engine.R
 import com.music.spotui.data.local.ArtistGenres
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.text.Collator
 
 internal enum class SectionKind(val label: Int) {
@@ -39,6 +37,15 @@ internal enum class SectionKind(val label: Int) {
 }
 
 internal data class TrackSection(val kind: SectionKind, val name: String)
+/** Keeps the chosen section over a rotation (the queue it started stays the section's). */
+internal val TrackSectionSaver = Saver<TrackSection?, String>(
+    save = { it?.let { s -> s.kind.name + "\u0000" + s.name } },
+    restore = { saved ->
+        val kind = saved.substringBefore('\u0000')
+        SectionKind.entries.firstOrNull { it.name == kind }?.let { TrackSection(it, saved.substringAfter('\u0000')) }
+    },
+)
+
 internal data class SectionTrack(val artist: String, val album: String, val music: Boolean = true)
 
 internal fun TrackSection.matches(artist: String, album: String, tags: Map<String, List<String>>): Boolean =
@@ -59,14 +66,12 @@ internal fun TrackSections(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     LaunchedEffect(context) { ArtistGenres.load(context.applicationContext) }
     var open by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf(SectionKind.GENRE) }
     var query by remember { mutableStateOf("") }
-    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var lookup by remember { mutableStateOf<Job?>(null) }
+    val progress by ArtistGenres.lookup.collectAsState()
+    val failed by ArtistGenres.failed.collectAsState()
     @Composable fun sectionLabel(type: SectionKind, name: String): String = name.ifBlank {
         stringResource(when (type) {
             SectionKind.GENRE -> R.string.track_sections_no_genre
@@ -106,9 +111,9 @@ internal fun TrackSections(
                 if (kind == SectionKind.GENRE) {
                     Text(stringResource(R.string.track_sections_genres_help))
                     val current = progress
-                    if (lookup?.isActive == true) {
-                        TextButton(onClick = { lookup?.cancel() }) {
-                            Text(stringResource(R.string.track_sections_stop, current?.first ?: 0, current?.second ?: 0))
+                    if (current != null) {
+                        TextButton(onClick = { ArtistGenres.stop() }) {
+                            Text(stringResource(R.string.track_sections_stop, current.done, current.total))
                         }
                     } else {
                         val missing = tracks.any {
@@ -116,20 +121,7 @@ internal fun TrackSections(
                             it.music && artist.isNotBlank() && ArtistGenres.key(artist) !in tags
                         }
                         if (missing) TextButton(onClick = {
-                            failed = false
-                            progress = null
-                            val artists = tracks.filter(SectionTrack::music).map(SectionTrack::artist)
-                            lookup = scope.launch {
-                                try {
-                                    ArtistGenres.fetch(context.applicationContext, artists) { done, total -> progress = done to total }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    failed = true
-                                } finally {
-                                    lookup = null
-                                }
-                            }
+                            ArtistGenres.start(context, tracks.filter(SectionTrack::music).map(SectionTrack::artist))
                         }) { Text(stringResource(R.string.track_sections_load_genres)) }
                         if (failed) Text(stringResource(R.string.track_sections_genres_error))
                     }
@@ -183,7 +175,11 @@ internal fun SpotifyDjButton(modifier: Modifier = Modifier) {
                     context.startActivity(intent.setPackage("com.spotify.music"))
                 } catch (_: android.content.ActivityNotFoundException) {
                     try {
-                        context.startActivity(intent.setPackage(null))
+                        // A browser, not any app taking Spotify links: 1337 Player is one of them, and
+                        // it cannot play DJ.
+                        val browser = intent.setPackage(null).addCategory(Intent.CATEGORY_BROWSABLE)
+                        browser.selector = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+                        context.startActivity(browser)
                     } catch (_: android.content.ActivityNotFoundException) {
                         android.widget.Toast.makeText(context, R.string.spotify_dj_no_handler, android.widget.Toast.LENGTH_SHORT).show()
                     }
