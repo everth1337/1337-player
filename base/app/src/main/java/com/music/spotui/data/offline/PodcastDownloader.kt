@@ -93,6 +93,12 @@ object PodcastDownloader {
     /** Waiting requests, in order (persisted in podcasts-pending.json: a restart resumes them). */
     private val pending = LinkedHashMap<String, Request>()
     private val running = ConcurrentHashMap<String, Job>()
+    /**
+     * Episodes cancelled or removed by the user while their download may still be in its
+     * non-cancellable last step: the finished file is deleted instead of being indexed (as in
+     * [OfflineDownloader]). A new enqueue of the episode clears its mark.
+     */
+    private val discarded: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile private var started = false
 
     private fun start() {
@@ -140,6 +146,7 @@ object PodcastDownloader {
             }.also { if (it.isNotEmpty()) savePending() }
         }
         if (added.isEmpty()) return
+        added.forEach { discarded.remove(it.trackId) }
         scope.launch(Dispatchers.Main) {
             added.forEach { requests[it.trackId] = it; OfflineStore.status[it.trackId] = OfflineStatus.Queued }
         }
@@ -164,7 +171,7 @@ object PodcastDownloader {
 
     fun cancel(trackId: String) {
         synchronized(pending) { if (pending.remove(trackId) != null) savePending() }
-        running.remove(trackId)?.cancel()
+        running.remove(trackId)?.let { discarded.add(trackId); it.cancel() }
         scope.launch(Dispatchers.Main) { OfflineStore.status.remove(trackId); requests.remove(trackId) }
     }
 
@@ -208,7 +215,19 @@ object PodcastDownloader {
             val outcome: OfflineStatus? = try {
                 setStatus(r.trackId, OfflineStatus.Downloading(-1f))
                 val t = download(r)
+                if (discarded.remove(r.trackId)) {
+                    // Cancelled or removed during the last, non-cancellable step: not kept.
+                    File(OfflineStore.audioDir, t.file).delete()
+                    if (t.cover.isNotBlank()) File(OfflineStore.coverDir, t.cover).delete()
+                    throw CancellationException("Download removed while finishing")
+                }
+                // A failed index write throws, the episode not kept (its files deleted).
                 OfflineStore.add(t)
+                // Removed between the check above and the index write: not left in the downloads.
+                if (discarded.remove(r.trackId)) {
+                    OfflineStore.remove(r.trackId)
+                    throw CancellationException("Download removed while finishing")
+                }
                 withContext(Dispatchers.Main) { requests.remove(r.trackId) }
                 null
             } catch (e: CancellationException) {
@@ -219,7 +238,8 @@ object PodcastDownloader {
                 OfflineStatus.Unavailable
             } catch (t: Throwable) {
                 Log.w(TAG, "${r.title} failed", t)
-                toast(app.myspoti.engine.R.string.podcast_download_failed)
+                toast(if (OfflineDownloader.isStorageFull(t)) app.myspoti.engine.R.string.podcast_download_storage_full
+                    else app.myspoti.engine.R.string.podcast_download_failed)
                 OfflineStatus.Failed
             }
             synchronized(pending) { pending.remove(r.trackId); savePending() }
@@ -283,20 +303,26 @@ object PodcastDownloader {
         // Complete on disk from here on: "stop" must not leave a file outside the index
         // (it would be swept as a stray at the next start).
         return withContext(NonCancellable) {
-            // Kept encrypted, like every download: it only plays in Myspoti, on this phone.
-            runInterruptible(Dispatchers.IO) { OfflineCrypto.encryptInPlace(Graph.app, out) }
-            val cover = runCatching {
-                val c = File(OfflineStore.coverDir, "$base.jpg")
-                fetchCover(r.coverUrl, c)
-                c.name
-            }.getOrDefault("")
-            OfflineTrack(
-                trackId = r.trackId, title = r.title, artist = r.artist, album = r.album,
-                albumId = "", durationMs = r.durationMs, coverUrl = r.coverUrl,
-                file = out.name, cover = cover, source = "podcast", verified = false,
-                bytes = out.length(), addedAt = System.currentTimeMillis(),
-                kind = OfflineTrack.KIND_PODCAST,
-            )
+            val coverFile = File(OfflineStore.coverDir, "$base.jpg")
+            try {
+                // Kept encrypted, like every download: it only plays in Myspoti, on this phone.
+                runInterruptible(Dispatchers.IO) { OfflineCrypto.encryptInPlace(Graph.app, out) }
+                val cover = runCatching {
+                    fetchCover(r.coverUrl, coverFile)
+                    coverFile.name.takeIf { coverFile.isFile }.orEmpty()
+                }.onFailure { coverFile.delete() }.getOrDefault("")
+                OfflineTrack(
+                    trackId = r.trackId, title = r.title, artist = r.artist, album = r.album,
+                    albumId = "", durationMs = r.durationMs, coverUrl = r.coverUrl,
+                    file = out.name, cover = cover, source = "podcast", verified = false,
+                    bytes = out.length(), addedAt = System.currentTimeMillis(),
+                    kind = OfflineTrack.KIND_PODCAST,
+                )
+            } catch (e: Throwable) {
+                // Not encrypted (storage full…): no plain copy is left in the downloads folder.
+                out.delete(); coverFile.delete()
+                throw e
+            }
         }
     }
 

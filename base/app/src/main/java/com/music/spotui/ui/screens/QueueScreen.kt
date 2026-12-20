@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.animatedRow
 import com.music.spotui.ui.theme.AppText
 
@@ -87,7 +89,7 @@ fun QueueScreen(navController: NavController) {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) { navController.navigateUp() }
+                    ) { navController.popBackStackSafely() }
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(stringResource(R.string.action_queue_label), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold)

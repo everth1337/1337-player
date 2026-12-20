@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import android.content.Intent
 import android.net.Uri
@@ -137,7 +139,7 @@ fun ImmersiveExtensionEntryScreen(navController: NavController, id: String) {
     LaunchedEffect(registry.repositories) { ExtensionStore.refresh(registry.repositories) }
     val found = Store.newest(ExtensionStore.read())[id]
 
-    ImmersivePage(title = found?.second?.name ?: id, onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = found?.second?.name ?: id, onBack = { navController.popBackStackSafely() }) {
         if (found == null) {
             immersiveBlock("missing") { Text(stringResource(R.string.extension_not_listed), style = Immersive.Subhead) }
             return@ImmersivePage
@@ -229,7 +231,7 @@ fun ImmersiveExtensionScreen(navController: NavController, id: String) {
     val enable = rememberEnabler()
     val lines = remember(id, logTick) { Extensions.logLines(id) }
 
-    ImmersivePage(title = e?.name ?: id, onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = e?.name ?: id, onBack = { navController.popBackStackSafely() }) {
         if (e == null || m == null) {
             immersiveBlock("none") { Text(stringResource(R.string.extensions_none), style = Immersive.Subhead) }
             return@ImmersivePage

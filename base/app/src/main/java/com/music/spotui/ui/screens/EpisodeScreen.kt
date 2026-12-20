@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.ui.theme.headerTint
 import com.music.spotui.ui.theme.AppText
@@ -125,7 +127,7 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .padding(12.dp)
-                            .wideClickable { navController.navigateUp() }
+                            .wideClickable { navController.popBackStackSafely() }
                             .size(40.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.35f)),

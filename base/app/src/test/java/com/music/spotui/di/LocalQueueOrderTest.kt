@@ -1,6 +1,7 @@
 package com.music.spotui.di
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalQueueOrderTest {
@@ -25,8 +26,9 @@ class LocalQueueOrderTest {
     }
 
     @Test fun shuffleLeavesTheQueuedSongsInPlaceAndOffPutsTheListBack() {
+        // The current song first, the queued ones next, every other song shuffled, the one before it too.
         val on = LocalQueueOrder.shuffled(order, 1, queued) { it.reversed() }
-        assertEquals(listOf("P", "C", "Q1", "Q2", "D", "B", "A"), on)
+        assertEquals(listOf("C", "Q1", "Q2", "D", "B", "A", "P"), on)
         // Back in the list's order, the queued songs still next, a song added meanwhile at the end.
         val before = listOf("A", "P", "C", "B", "D")
         val now = listOf("P", "C", "Q1", "Q2", "D", "X", "B", "A")
@@ -46,5 +48,49 @@ class LocalQueueOrderTest {
 
     @Test fun aSongDraggedAmongTheQueuedOnesIsMovedUp() {
         assertEquals(listOf("P", "C", "Q1", "Q2", "Q3", "A", "B"), LocalQueueOrder.settle(listOf("P", "C", "Q1", "A", "Q2", "B", "Q3"), 1, queued))
+    }
+
+    @Test fun shuffleOnMidListShufflesTheSongsAlreadyPlayedToo() {
+        val list = listOf("A", "B", "C", "D", "E")
+        val on = LocalQueueOrder.shuffled(list, 3, queued) { it.sorted().reversed() }
+        assertEquals(listOf("D", "E", "C", "B", "A"), on)
+        assertEquals(list.toSet(), on.toSet())
+        // Nothing to play: the order as it is.
+        assertEquals(emptyList<String>(), LocalQueueOrder.shuffled(emptyList<String>(), 0, queued) { it })
+    }
+
+    @Test fun shuffleKeepsEveryRowOfASongListedTwice() {
+        // Two rows of one song (equal, not the same): both stay, told apart by identity.
+        val a1 = StringBuilder("A"); val a2 = StringBuilder("A"); val c = StringBuilder("C")
+        val on = LocalQueueOrder.shuffled(listOf(a1, c, a2), 1, { false }) { it }
+        assertEquals(3, on.size)
+        assertTrue(on[0] === c && on.any { it === a1 } && on.any { it === a2 })
+    }
+
+    @Test fun shuffleOffDoesNotPlayAgainTheQueuedSongsAlreadyPlayed() {
+        // Shuffled: Q0 was queued and played (no longer queued), then C; Q1 still queued.
+        val before = listOf("A", "B", "C", "D")
+        val now = listOf("B", "Q0", "C", "Q1", "D", "A")
+        val queuedNow = { s: String -> s == "Q1" }
+        assertEquals(listOf("Q0", "A", "B", "C", "Q1", "D"), LocalQueueOrder.unshuffled(now, 2, before, queuedNow))
+    }
+
+    @Test fun shuffleOffWhileAQueuedSongPlaysGoesOnAfterTheLastListSongPlayed() {
+        // Q0 (queued, playing now, so no longer queued) after B: the list goes on with C, D.
+        val before = listOf("A", "B", "C", "D")
+        val now = listOf("D", "B", "Q0", "Q1", "A", "C")
+        val queuedNow = { s: String -> s == "Q1" }
+        assertEquals(listOf("A", "B", "Q0", "Q1", "C", "D"), LocalQueueOrder.unshuffled(now, 2, before, queuedNow))
+    }
+
+    @Test fun shuffleOffOfALongListIsQuick() {
+        // Membership by identity sets: 20 000 songs back in order well within the test's time.
+        val list = (0 until 20_000).map { StringBuilder("s$it") }
+        val on = LocalQueueOrder.shuffled(list, 0, { false }) { it.reversed() }
+        val started = System.nanoTime()
+        val off = LocalQueueOrder.unshuffled(on, 0, list, { false })
+        assertTrue(System.nanoTime() - started < 2_000_000_000L)
+        assertEquals(list.size, off.size)
+        assertTrue(off.indices.all { off[it] === list[it] })
     }
 }

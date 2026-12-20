@@ -4,6 +4,8 @@
  */
 package com.music.spotui.ui.immersive.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.TrackSectionSaver
 import com.music.spotui.ui.immersive.shell.immersiveGlassSurface
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
@@ -186,12 +188,12 @@ fun ImmersiveContextScreen(navController: NavController, type: String, id: Strin
             is Response.Error -> {
                 Box(Modifier.fillMaxSize()) {
                     ImmersiveMessageState(
-                        message = r.error,
+                        message = stringResource(R.string.page_load_failed),
                         actionLabel = stringResource(R.string.retry_button),
                         onAction = { vm.reload() },
                         modifier = Modifier.padding(top = immersiveTopContentPadding()),
                     )
-                    ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.navigateUp() })
+                    ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.popBackStackSafely() })
                 }
             }
             is Response.Success -> ImmersiveContextContent(navController, vm, r.data, sleeve)
@@ -224,7 +226,7 @@ internal fun ContextLoading(navController: NavController, sleeve: Dp) {
             }
             immersiveDetailSkeleton(isArtist = false)
         }
-        ImmersiveTopBar(title = "", listState = listState, onBack = { navController.navigateUp() })
+        ImmersiveTopBar(title = "", listState = listState, onBack = { navController.popBackStackSafely() })
     }
 }
 
@@ -648,7 +650,7 @@ private fun ImmersiveContextContent(navController: NavController, vm: ContextVie
         ImmersiveTopBar(
             title = p.name,
             listState = listState,
-            onBack = { navController.navigateUp() },
+            onBack = { navController.popBackStackSafely() },
             actions = if (hasActions) {
                 {
                     if (findable && all.isNotEmpty()) ImmersiveBarAction(

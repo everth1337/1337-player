@@ -97,4 +97,57 @@ class OfflineIndexTest {
         assertEquals(null, OfflineStore.lyricsFile(""))
         root.deleteRecursively()
     }
+
+    @Test fun aSongWhoseIndexWriteFailsIsNotKept() {
+        val root = folder(JSONArray().put(entry("a")).toString(), "a")
+        OfflineStore.load(root)
+        File(root, "audio/b.m4a").writeText("x"); File(root, "covers/b.jpg").writeText("x")
+        // The index cannot be written (its temporary file's name is taken by a folder): as a full storage.
+        File(root, "index.json.tmp").mkdirs()
+        val failed = runCatching { OfflineStore.add(OfflineTrack.fromJson(entry("b"))) }.isFailure
+        assertTrue(failed)
+        assertEquals(setOf("a"), OfflineStore.tracks.keys.toSet())
+        assertEquals(null, OfflineStore.byLocalId(OfflineStore.localIdOf("b")))
+        assertFalse(File(root, "audio/b.m4a").exists())
+        assertFalse(File(root, "covers/b.jpg").exists())
+        assertTrue(File(root, "audio/a.m4a").exists())
+        // The index on disk is still the good one.
+        File(root, "index.json.tmp").delete()
+        OfflineStore.load(root)
+        assertEquals(setOf("a"), OfflineStore.tracks.keys.toSet())
+        root.deleteRecursively()
+    }
+
+    @Test fun songsAreFoundByTheirLocalId() {
+        val root = folder(JSONArray().put(entry("a")).toString(), "a")
+        OfflineStore.load(root)
+        assertEquals("a", OfflineStore.byLocalId(OfflineStore.localIdOf("a"))?.trackId)
+        File(root, "audio/b.m4a").writeText("x")
+        OfflineStore.add(OfflineTrack.fromJson(entry("b")))
+        assertEquals("b", OfflineStore.byLocalId(OfflineStore.localIdOf("b"))?.trackId)
+        assertEquals(null, OfflineStore.byLocalId(OfflineStore.localIdOf("zz")))
+        OfflineStore.load(folder(null))
+        assertEquals(null, OfflineStore.byLocalId(OfflineStore.localIdOf("a")))
+        root.deleteRecursively()
+    }
+
+    @Test fun theBackupIsTheIndexBeforeTheLastWrite() {
+        val root = folder(JSONArray().put(entry("a")).toString(), "a", "b", "c")
+        OfflineStore.load(root)
+        OfflineStore.add(OfflineTrack.fromJson(entry("b")))
+        OfflineStore.add(OfflineTrack.fromJson(entry("c")))
+        val backup = OfflineStore.readIndex(File(root, "index.json.bak"))!!
+        assertEquals(setOf("a", "b"), backup.tracks.map { it.trackId }.toSet())
+        root.deleteRecursively()
+    }
+
+    @Test fun aDamagedIndexNeverBecomesTheBackup() {
+        val root = folder("{oops", "a", "b")
+        val good = JSONArray().put(entry("a")).toString()
+        File(root, "index.json.bak").writeText(good)
+        OfflineStore.load(root)
+        // Rewritten from the backup: the damaged index was not copied over it.
+        assertEquals(good, File(root, "index.json.bak").readText())
+        root.deleteRecursively()
+    }
 }

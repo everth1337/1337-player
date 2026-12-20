@@ -5,6 +5,8 @@
  */
 package com.music.spotui.ui.immersive.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +38,7 @@ import app.myspoti.engine.R
 import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.ui.immersive.Immersive
+import com.music.spotui.ui.immersive.components.ImmersiveMessageState
 import com.music.spotui.ui.immersive.components.ImmersiveListRow
 import com.music.spotui.ui.immersive.components.ImmersiveSongRowSkeleton
 import com.music.spotui.ui.immersive.components.SectionHeader
@@ -104,6 +107,13 @@ fun ImmersiveArtistReleasesScreen(navController: NavController, artistName: Stri
             if (overview is Response.Loading) {
                 items(6, key = { "skeleton:release:$it" }) { index -> ImmersiveSongRowSkeleton(index) }
             }
+            if (overview is Response.Error) item(key = "error") {
+                ImmersiveMessageState(
+                    message = stringResource(R.string.page_load_failed),
+                    actionLabel = stringResource(R.string.retry_button),
+                    onAction = { artistViewModel.loadArtistOverview(artistName, artistId) },
+                )
+            }
             when (filter) {
                 "albums" -> releaseRows(albums, ::openAlbum)
                 "singles" -> releaseRows(singles, ::openAlbum)
@@ -133,7 +143,7 @@ fun ImmersiveArtistReleasesScreen(navController: NavController, artistName: Stri
         ImmersiveTopBar(
             title = releasesTitle,
             listState = listState,
-            onBack = { navController.navigateUp() },
+            onBack = { navController.popBackStackSafely() },
         )
     }
 }

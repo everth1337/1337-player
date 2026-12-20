@@ -87,6 +87,22 @@ object OfflineDownloader {
 
     private class Unavailable(message: String) : Exception(message)
 
+    /** The file came short (a cut transfer): another file may do, and the song can be tried again. */
+    private class Truncated(message: String) : IOException(message)
+
+    /**
+     * The phone's storage is full: no retry, no other file or source (they all need the same room).
+     * Music downloads pause ([pauseForStorage]), an episode fails with a message.
+     */
+    internal class StorageFull(cause: Throwable? = null) : IOException("no space left on the storage", cause)
+
+    /**
+     * This file is too big for the room left (checked before a byte is fetched): only this song
+     * fails, a smaller one may still fit, so the queue goes on.
+     */
+    internal class NoRoom(need: Long, free: Long) :
+        IOException("needs about ${need shr 20} MB, ${free shr 20} MB free")
+
     /** One AAC encoder, leaving memory and CPU for playback on the phone. */
     private val encodeSlots = kotlinx.coroutines.sync.Semaphore(1)
 
@@ -107,8 +123,13 @@ object OfflineDownloader {
     @Volatile var backgroundPaused = false
         private set
     private val pauseEpoch = java.util.concurrent.atomic.AtomicLong(0)
+    /** The free space when the queue paused for a full storage ([pauseForStorage]); -1 when it did not. */
+    @Volatile private var freeAtStoragePause = -1L
 
     fun pendingCount(): Int = synchronized(pending) { pending.size }
+
+    /** Songs downloaded and kept since the app started (the notification's "N of M"). */
+    val completed = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** Android's foreground-service limit pauses work without deleting the durable queue. */
     fun pauseForSystem() {
@@ -118,9 +139,44 @@ object OfflineDownloader {
     }
 
     fun onPlayerForeground() {
+        // Paused for a full storage: back only once some room was made (else it would fill up again).
+        if (freeAtStoragePause >= 0 && freeSpace() < freeAtStoragePause + FREED_MIN) return
+        freeAtStoragePause = -1L
         backgroundPaused = false
         DownloadForegroundService.ensureStarted(Graph.app)
     }
+
+    /**
+     * The storage is full: the queue pauses (kept, as for [pauseForSystem]: the service stops) and
+     * the user is told once; it goes on when the player opens with some room made, or at a download
+     * the user asks for.
+     */
+    private fun pauseForStorage() {
+        val first = freeAtStoragePause < 0
+        freeAtStoragePause = freeSpace().coerceAtLeast(0L)
+        backgroundPaused = true
+        pauseEpoch.incrementAndGet()
+        if (!first) return
+        runCatching { app.myspoti.host.android.Logbook.log("offline: storage full, downloads paused") }
+        scope.launch(Dispatchers.Main) {
+            android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.downloads_storage_full, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Downloads were deleted: a queue paused for a full storage goes on once enough room was made. */
+    internal fun roomMade() {
+        if (freeAtStoragePause < 0) return
+        scope.launch(Dispatchers.Main) { onPlayerForeground() }
+    }
+
+    /** A download the user asked for after a full storage: tried at once (they may have made room). */
+    private fun liftStoragePause() {
+        if (freeAtStoragePause < 0) return
+        freeAtStoragePause = -1L
+        backgroundPaused = false
+    }
+
+    private fun freeSpace(): Long = runCatching { OfflineStore.audioDir.usableSpace }.getOrDefault(0L)
 
     private fun start() {
         if (started) return
@@ -184,6 +240,7 @@ object OfflineDownloader {
                 android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.download_on_mobile_data, android.widget.Toast.LENGTH_LONG).show()
             }
         }
+        if (!auto) liftStoragePause()
         val q = quality?.let { com.music.spotui.data.preferences.DownloadQuality.saved(it.name) }?.name.orEmpty()
         // Episodes go to PodcastDownloader: their id is no track id, so the download-source lookup
         // would 404 (or worse, match an unrelated recording by title).
@@ -253,12 +310,14 @@ object OfflineDownloader {
     /** Tries every failed song again (a source that was down, a dropped connection); unavailable ones stay. */
     fun retryFailed() {
         // Asked for by the user: no longer automatic (which would drop it on mobile data).
+        liftStoragePause()
         enqueueAll(requests.values.filter { OfflineStore.status[it.trackId] == OfflineStatus.Failed }.map { it.copy(auto = false) })
     }
 
     /** Tries a failed song again. */
     fun retry(trackId: String) {
         val r = requests[trackId] ?: return
+        liftStoragePause()
         enqueueAll(listOf(r.copy(auto = false)))
     }
 
@@ -324,8 +383,15 @@ object OfflineDownloader {
                     if (t.cover.isNotBlank()) File(OfflineStore.coverDir, t.cover).delete()
                     throw CancellationException("Download removed while finishing")
                 }
-                // Already on the IO scope: the index rewrite stays off the main thread.
+                // Already on the IO scope: the index rewrite stays off the main thread. A failed index
+                // write throws, the song not kept (its files deleted).
                 OfflineStore.add(t)
+                // Removed between the check above and the index write: not left in the downloads.
+                if (discarded.remove(r.trackId)) {
+                    OfflineStore.remove(r.trackId)
+                    throw CancellationException("Download removed while finishing")
+                }
+                completed.incrementAndGet()
                 withContext(Dispatchers.Main) { requests.remove(r.trackId) }
                 // Its lyrics kept with it, for playing offline (looked up behind, one song at a time).
                 if (com.music.spotui.data.preferences.LyricsOfflinePref.on) com.music.spotui.data.api.LyricsApi.keepForOffline(
@@ -359,6 +425,16 @@ object OfflineDownloader {
                 by = e.sources
                 OfflineStatus.Failed
             } catch (t: Throwable) {
+                if (isStorageFull(t)) {
+                    // Every other song needs room too: the queue waits, this one first in it again.
+                    Log.w(TAG, "${r.title}: storage full, downloads paused")
+                    if (synchronized(pending) { pending.containsKey(r.trackId) }) {
+                        setStatus(r.trackId, OfflineStatus.Queued)
+                        queue.trySend(r)
+                    }
+                    pauseForStorage()
+                    return@launch
+                }
                 Log.w(TAG, "${r.title} failed", t)
                 OfflineStatus.Failed
             }
@@ -417,22 +493,28 @@ object OfflineDownloader {
             // The audio is complete on disk from here on: "stop all" must not interrupt this last
             // part, or the file would stay out of the index and be swept as a stray at startup.
             return withContext(NonCancellable) {
-                // Kept encrypted: the file only plays in Myspoti, on this phone.
-                runInterruptible(Dispatchers.IO) { OfflineCrypto.encryptInPlace(Graph.app, out) }
-                val cover = runCatching {
-                    val c = File(OfflineStore.coverDir, "${r.trackId}.jpg")
-                    httpGet(app.myspoti.host.android.Covers.large(meta.coverUrl), c); c.name
-                }.getOrDefault("")
-                OfflineTrack(
-                    trackId = r.trackId, title = meta.title, artist = meta.artist, album = meta.album,
-                    albumId = meta.albumId, durationMs = meta.durationMs, coverUrl = meta.coverUrl,
-                    file = out.name, cover = cover,
-                    source = if (quality == com.music.spotui.data.preferences.DownloadQuality.SMALL && file.lossy == null)
-                        "${providerWithoutQuality(file.providerName)} AAC ${AacTranscoder.BITRATE / 1000} kbit/s" else file.provider,
-                    verified = file.isrcMatched,
-                    bytes = out.length(), addedAt = System.currentTimeMillis(), providerId = file.extensionId,
-                    extensionQuality = com.music.spotui.extensions.Extensions.qualityLine(file.extensionId, app.myspoti.extensions.SettingSection.DOWNLOADS),
-                )
+                val coverFile = File(OfflineStore.coverDir, "${r.trackId}.jpg")
+                try {
+                    // Kept encrypted: the file only plays in Myspoti, on this phone.
+                    runInterruptible(Dispatchers.IO) { OfflineCrypto.encryptInPlace(Graph.app, out) }
+                    val cover = runCatching {
+                        httpGet(app.myspoti.host.android.Covers.large(meta.coverUrl), coverFile); coverFile.name
+                    }.onFailure { coverFile.delete() }.getOrDefault("")
+                    OfflineTrack(
+                        trackId = r.trackId, title = meta.title, artist = meta.artist, album = meta.album,
+                        albumId = meta.albumId, durationMs = meta.durationMs, coverUrl = meta.coverUrl,
+                        file = out.name, cover = cover,
+                        source = if (quality == com.music.spotui.data.preferences.DownloadQuality.SMALL && file.lossy == null)
+                            "${providerWithoutQuality(file.providerName)} AAC ${AacTranscoder.BITRATE / 1000} kbit/s" else file.provider,
+                        verified = file.isrcMatched,
+                        bytes = out.length(), addedAt = System.currentTimeMillis(), providerId = file.extensionId,
+                        extensionQuality = com.music.spotui.extensions.Extensions.qualityLine(file.extensionId, app.myspoti.extensions.SettingSection.DOWNLOADS),
+                    )
+                } catch (e: Throwable) {
+                    // Not encrypted (storage full…): no plain copy is left in the downloads folder.
+                    out.delete(); coverFile.delete()
+                    throw e
+                }
             }
         } finally {
             audioTmp.delete()
@@ -535,6 +617,8 @@ object OfflineDownloader {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // No other file or source would fit either: the download stops here.
+            if (isStorageFull(e)) throw e as? StorageFull ?: StorageFull(e)
             Log.w(TAG, "${meta.title}: $label ${file.format}: ${e.message}")
             if (e !is app.myspoti.extensions.ExtensionMediaHttp.Refused && !app.myspoti.extensions.SafeNet.isRefusal(e)) onFetchError(e)
             false
@@ -543,12 +627,18 @@ object OfflineDownloader {
         val refused = runCatching {
             if (file.lossless) {
                 val actual = checkFlacHeader(out, meta)
+                flacTruncated(out.length(), actual)?.let { throw Truncated(it) }
                 label = downloadSourceLabel(provider, actual)
                 if (file.bitDepth != null && file.bitDepth != actual.bitDepth)
                     Log.i(TAG, "${meta.title}: source labelled ${file.bitDepth}-bit, file is ${actual.bitDepth}-bit")
             } else checkAudio(out, meta)
         }.exceptionOrNull()
-        if (refused != null) { Log.i(TAG, "${meta.title}: $label: ${refused.message}"); return null }
+        if (refused != null) {
+            Log.i(TAG, "${meta.title}: $label: ${refused.message}")
+            // A cut transfer is a failed download (tried again later), not a file that is not the song.
+            if (refused is Truncated) onFetchError(refused)
+            return null
+        }
         if (!file.lossless) {
             Log.i(TAG, "${meta.title}: saved $label ${file.format}")
             return Fetched(label, file.isrcMatched, extensionId, lossy = file.format)
@@ -667,6 +757,7 @@ object OfflineDownloader {
     internal fun rangedDownload(url: String, out: File, knownTotal: Long, headers: Map<String, String> = emptyMap()): Boolean {
         val chunk = 4L * 1024 * 1024 // 4 MB: the stream gets its turn between two chunks
         var total = knownTotal
+        checkSpace(out, total)
         java.io.RandomAccessFile(out, "rw").use { output ->
             output.setLength(0)
             while (true) {
@@ -694,7 +785,10 @@ object OfflineDownloader {
                                 if (span == null || span.first != position || span.last > end)
                                     throw IOException("stream sent ${conn.response.header("Content-Range") ?: "no Content-Range"} for bytes $position-$end")
                             }
-                            if (total <= 0) total = contentRangeTotal(conn.response.header("Content-Range")) ?: -1L
+                            if (total <= 0) {
+                                total = contentRangeTotal(conn.response.header("Content-Range")) ?: -1L
+                                checkSpace(out, total)
+                            }
                             output.seek(output.length())
                             val expected = if (full) -1L else end - position + 1
                             var got = 0L
@@ -710,12 +804,24 @@ object OfflineDownloader {
                                     if (expected in 0..got) break
                                 }
                             }
-                            if (full) done = true
+                            if (full) {
+                                // The whole file in one answer: all of it, or a cut transfer (tried again). Only
+                                // this answer's own length counts: a HEAD may size another file (ads put in).
+                                val want = conn.response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
+                                if (want > 0 && got != want) throw IOException("stream sent $got of $want bytes")
+                                if (want > 0) total = want
+                                done = true
+                            }
                             // A short chunk with the size still unknown is the end of the stream.
                             else if (total <= 0 && got < expected) done = true
+                            // An empty part of a file of known size would be asked for again and again.
+                            else if (got == 0L) throw IOException("stream sent no bytes for $position-$end")
                         }
                         break
                     } catch (e: IOException) {
+                        // A full storage stays full: no retry.
+                        if (isStorageFull(e)) throw e as? StorageFull ?: StorageFull(e)
+                        if (e is NoRoom) throw e
                         if (attempt >= 3 || e is app.myspoti.extensions.ExtensionMediaHttp.Refused || app.myspoti.extensions.SafeNet.isRefusal(e)) throw e
                         Log.w(TAG, "chunk at ${output.length()} failed (attempt $attempt): ${e.message}")
                     }
@@ -723,8 +829,24 @@ object OfflineDownloader {
                 if (done) break
                 if (total in 1..output.length()) break
             }
+            // Whatever ended the loop, a file of known size is kept only whole.
+            if (total > 0 && output.length() != total) throw IOException("stream ended at ${output.length()} of $total bytes")
         }
         return true
+    }
+
+    /** A download of [expected] bytes into [out] needs this much room: the file, its encrypted copy, a margin. */
+    private const val SPACE_FACTOR = 2.2
+    /** How much room must be made before a queue paused for a full storage goes on by itself. */
+    private const val FREED_MIN = 50L * 1024 * 1024
+
+    /** [NoRoom] before a byte is fetched when [out]'s storage cannot take [expected] bytes (known). */
+    internal fun checkSpace(out: File, expected: Long) {
+        if (expected <= 0) return
+        val free = out.absoluteFile.parentFile?.usableSpace ?: return
+        // 0: the size could not be read, not a full storage.
+        val need = (expected * SPACE_FACTOR).toLong()
+        if (free in 1 until need) throw NoRoom(need, free)
     }
 
     /**
@@ -746,7 +868,8 @@ object OfflineDownloader {
     private fun contentLength(url: String, headers: Map<String, String> = emptyMap()): Long =
         runCatching {
             MediaHttp.open(url, "HEAD", headers, mapOf("User-Agent" to DownloadUa)).use { conn ->
-                conn.response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
+                if (conn.response.code !in 200..299) -1L
+                else conn.response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
             }
         }.getOrDefault(-1L)
 
@@ -774,6 +897,34 @@ object OfflineDownloader {
         val totalSamples = bits and 0xFFFFFFFFFL
         if (sampleRate !in 1..768_000 || bitDepth !in 4..32 || totalSamples <= 0) return null
         return FlacStreamInfo(sampleRate, bitDepth, channels, totalSamples)
+    }
+
+    /**
+     * Why a FLAC of [bytes] cannot hold all of [info]'s audio (a cut transfer), or null. FLAC keeps
+     * music at about half its PCM size; under a tenth of it (more than even quiet, sparse
+     * music compresses), frames are missing.
+     */
+    internal fun flacTruncated(bytes: Long, info: FlacStreamInfo): String? {
+        val pcm = info.totalSamples * info.channels * info.bitDepth / 8
+        return if (pcm > 0 && bytes < pcm / 10) "the file is $bytes bytes, too small for ${info.durationSeconds}s of FLAC (a cut transfer)" else null
+    }
+
+    /**
+     * The storage is full: ENOSPC anywhere in [e]'s causes (the errno, or its text in an
+     * [IOException]'s message, as Android words it).
+     */
+    internal fun isStorageFull(e: Throwable?): Boolean {
+        var t = e
+        var depth = 0
+        while (t != null && depth++ < 16) {
+            val cur = t
+            if (cur is StorageFull) return true
+            if (runCatching { cur is android.system.ErrnoException && cur.errno == android.system.OsConstants.ENOSPC }.getOrDefault(false)) return true
+            val m = cur.message.orEmpty()
+            if (m.contains("ENOSPC") || m.contains("No space left", ignoreCase = true)) return true
+            t = cur.cause
+        }
+        return false
     }
 
     /** Length from a checked FLAC STREAMINFO header. */

@@ -32,11 +32,13 @@ internal object LocalQueueOrder {
         return (order.take(cur + 1) + skipped + order[target] + between.filter(isQueued) + order.drop(target + 1)) to cur + 1 + skipped.size
     }
 
-    /** Shuffle on: the queued songs keep their place and order, the rest of the list is [shuffle]d. */
-    fun <T> shuffled(order: List<T>, cur: Int, isQueued: (T) -> Boolean, shuffle: (List<T>) -> List<T>): List<T> {
-        val tail = order.drop(cur + 1)
-        return order.take(cur + 1) + tail.filter(isQueued) + shuffle(tail.filterNot(isQueued))
-    }
+    /**
+     * Shuffle on mid-list: the current song first, the songs queued after it next in their order,
+     * then every other song of the list [shuffle]d, those before it too (as [shuffledWhole]).
+     * Shuffling only the tail left the songs above the current one out of the shuffle.
+     */
+    fun <T> shuffled(order: List<T>, cur: Int, isQueued: (T) -> Boolean, shuffle: (List<T>) -> List<T>): List<T> =
+        shuffledWhole(order, cur, isQueued, shuffle)
 
     /**
      * A list played from the song at [cur] with shuffle on: that song first, the queued songs right
@@ -46,22 +48,39 @@ internal object LocalQueueOrder {
      */
     fun <T> shuffledWhole(order: List<T>, cur: Int, isQueued: (T) -> Boolean, shuffle: (List<T>) -> List<T>): List<T> {
         val current = order.getOrNull(cur) ?: return order
-        val others = order.filterIndexed { i, _ -> i != cur }
-        return listOf(current) + order.drop(cur + 1).filter(isQueued) + shuffle(others.filterNot(isQueued))
+        val queued = order.drop(cur + 1).filter(isQueued)
+        val next = identitySet(queued)
+        // Every other row is kept, a queued one before the current song too (it is not "next").
+        val others = order.filterIndexed { i, t -> i != cur && t !in next }
+        return listOf(current) + queued + shuffle(others)
     }
 
     /**
      * Shuffle off: the list back in its order [before] (songs added since at its end), the queued
-     * songs still right after the current one.
+     * songs still right after the current one. Songs not of the list already played (queued ones
+     * that played, so no longer queued) stay behind the current song instead of playing again.
+     * A current song not of the list (a queued one playing) goes after the last list song played.
      */
     fun <T> unshuffled(order: List<T>, cur: Int, before: List<T>, isQueued: (T) -> Boolean): List<T> {
         val current = order.getOrNull(cur)
         val queued = order.drop(cur + 1).filter(isQueued)
-        val rest = before.filter { b -> order.any { it === b } && queued.none { it === b } } +
-            order.filter { t -> before.none { it === t } && queued.none { it === t } }
-        val at = rest.indexOfFirst { it === current }
-        return if (at < 0) queued + rest else rest.take(at + 1) + queued + rest.drop(at + 1)
+        val next = identitySet(queued)
+        val present = identitySet(order)
+        val listed = identitySet(before)
+        val list = before.filter { it in present && it !in next }
+        val played = ArrayList<T>(); val added = ArrayList<T>()
+        order.forEachIndexed { i, t -> if (i != cur && t !in listed && t !in next) (if (i < cur) played else added) += t }
+        if (current == null) return played + queued + list + added
+        val at = if (current in listed) list.indexOfFirst { it === current }
+        else order.take(cur).lastOrNull { it in listed }?.let { last -> list.indexOfFirst { it === last } } ?: -1
+        val head = list.take(at + 1)
+        val mid = if (current in listed) queued else listOf(current) + queued
+        return played + head + mid + list.drop(at + 1) + added
     }
+
+    /** A set of [items] by identity (a list may hold one song twice, equal but two rows). */
+    private fun <T> identitySet(items: List<T>): MutableSet<T> =
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap<T, Boolean>(items.size * 2)).apply { addAll(items) }
 
     /**
      * The song at [from] dropped before / [after] the one at [target], into [target]'s part (queued

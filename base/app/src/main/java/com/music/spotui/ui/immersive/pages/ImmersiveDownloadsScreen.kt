@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.TrackSectionSaver
 import android.text.format.Formatter
 import android.widget.Toast
@@ -283,7 +285,7 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                     val current = LocalPlayer.active.value && np.uri == "local:${OfflineStore.localIdOf(t.trackId)}"
                     val song = OfflineStore.toSong(t)
                     Column(Modifier.animateItem()) {
-                        ImmersiveSwipeToRemove(t.trackId, onRemove = {
+                        ImmersiveSwipeToRemove(t.trackId, stringResource(R.string.context_menu_undownload), onRemove = {
                             val gone = OfflineCollections.removeSong(t.trackId)
                             Toast.makeText(
                                 context,
@@ -305,7 +307,7 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
             }
             FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
         }
-        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })
+        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.popBackStackSafely() })
     }
 }
 

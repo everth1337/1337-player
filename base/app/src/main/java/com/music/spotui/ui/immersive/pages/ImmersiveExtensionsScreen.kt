@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -137,7 +139,7 @@ fun ImmersiveExtensionsScreen(navController: NavController) {
         (if (github != null) githubShown.size else 0)
     val installedLabel = stringResource(R.string.extensions_installed)
 
-    ImmersivePage(title = stringResource(R.string.extensions_title), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.extensions_title), onBack = { navController.popBackStackSafely() }) {
         item(key = "ext:tabs") {
             ImmersiveSegmentedControl(
                 options = listOf(stringResource(R.string.extensions_tab_store), if (updates.isNotEmpty()) "$installedLabel (${updates.size})" else installedLabel),

@@ -420,6 +420,9 @@ internal fun CreditsSheet(song: SongsModel, onDismiss: () -> Unit) {
             Text(song.title, color = AppMuted, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp))
             val roles = credits?.roles
             if (roles == null) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
+            // Nothing came back (or the look-up failed): said so rather than a blank sheet.
+            else if (roles.isEmpty()) Text(stringResource(R.string.track_credits_empty), color = AppMuted, fontSize = 15.sp,
+                modifier = Modifier.padding(20.dp, 16.dp))
             else roles.forEach { role ->
                 Column(Modifier.padding(20.dp, 10.dp)) {
                     Text(role.artists.joinToString(", ") { it.name }, color = AppText, fontSize = 16.sp)

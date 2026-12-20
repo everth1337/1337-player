@@ -22,7 +22,11 @@ class CategoryViewModel constructor(private val repository: AppRepository = Grap
         if (genreKey == genre) return
         genreKey = genre
         viewModelScope.launch(Dispatchers.IO) {
-            repository.provideCategoryPlaylists(genre).collect { _playlists.value = it }
+            repository.provideCategoryPlaylists(genre).collect {
+                _playlists.value = it
+                // A failed page may be loaded again (Try again, or opening it anew).
+                if (it is Response.Error) genreKey = null
+            }
         }
     }
 }

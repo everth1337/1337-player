@@ -1167,6 +1167,10 @@ fun SpotifySeekBar(
     /** The mix's beat, 0..1, read in the draw. */
 ) {
     var widthPx by remember { mutableStateOf(1f) }
+    // The gestures below live across recompositions (pointerInput(Unit)): they call the newest
+    // callbacks, which carry the current song's length, never the first song's.
+    val drag by androidx.compose.runtime.rememberUpdatedState(onDrag)
+    val release by androidx.compose.runtime.rememberUpdatedState(onRelease)
     val seekDescription = stringResource(R.string.playback_seek_description)
     // Read only in semantics: playback ticks do not recompose the player.
     // Whole percent updates also avoid publishing a new semantic value every frame.
@@ -1195,16 +1199,16 @@ fun SpotifySeekBar(
             }
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectTapGestures { o -> onDrag((o.x / widthPx).coerceIn(0f, 1f)); onRelease() }
+                detectTapGestures { o -> drag((o.x / widthPx).coerceIn(0f, 1f)); release() }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { o -> onDrag((o.x / widthPx).coerceIn(0f, 1f)) },
-                    onDragEnd = { onRelease() },
-                    onDragCancel = { onRelease() },
+                    onDragStart = { o -> drag((o.x / widthPx).coerceIn(0f, 1f)) },
+                    onDragEnd = { release() },
+                    onDragCancel = { release() },
                 ) { change, _ ->
                     change.consume()
-                    onDrag((change.position.x / widthPx).coerceIn(0f, 1f))
+                    drag((change.position.x / widthPx).coerceIn(0f, 1f))
                 }
             }
     ) {
@@ -1445,15 +1449,16 @@ fun PlayerConnectRow(
                     contentDescription = stringResource(R.string.action_share_label),
                 )
                 androidx.compose.material3.DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
-                    androidx.compose.material3.DropdownMenuItem(
+                    // Songs and episodes alike: the link follows what plays (spotify:<kind>:<id>).
+                    // Nothing on Spotify (a local file, a radio): no link to share, so no row.
+                    val parts = SongPlayer.nowPlaying.value.uri.split(':')
+                    val link = if (parts.size == 3 && parts[0] == "spotify") "https://open.spotify.com/${parts[1]}/${parts[2]}"
+                        else SongPlayer.currentTrackId.takeIf { it.isNotBlank() }?.let { "https://open.spotify.com/track/$it" }
+                    if (link != null) androidx.compose.material3.DropdownMenuItem(
                         text = { Text(stringResource(R.string.share_link)) },
                         onClick = {
                             shareMenu = false
-                            // Songs and episodes alike: the link follows what plays (spotify:<kind>:<id>).
-                            val parts = SongPlayer.nowPlaying.value.uri.split(':')
-                            val link = if (parts.size == 3 && parts[0] == "spotify") "https://open.spotify.com/${parts[1]}/${parts[2]}"
-                                else SongPlayer.currentTrackId.takeIf { it.isNotBlank() }?.let { "https://open.spotify.com/track/$it" }
-                            if (link != null) com.music.spotui.ui.components.SpotifyCode.show(com.music.spotui.ui.components.ShareTarget(
+                            com.music.spotui.ui.components.SpotifyCode.show(com.music.spotui.ui.components.ShareTarget(
                                 "spotify:" + link.removePrefix("https://open.spotify.com/").replace('/', ':'),
                                 title, artist, coverUri,
                             ))

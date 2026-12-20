@@ -123,8 +123,10 @@ object OfflineAccounts {
         withContext(Dispatchers.IO) { saved.forEach { (f, text) -> if (text != null) runCatching { f.writeText(text) } } }
     }
 
-    private suspend fun reopen(context: Context) = withContext(Dispatchers.Main) {
-        OfflineStore.reopen(context)
-        OfflineCollections.reopen()
+    private suspend fun reopen(context: Context) {
+        // The index read and the folder sweep off the main thread, under the store's lock (the
+        // snapshot maps take writes from any thread, as OfflineStore.add's from the downloads).
+        withContext(Dispatchers.IO) { OfflineStore.reopen(context) }
+        withContext(Dispatchers.Main) { OfflineCollections.reopen() }
     }
 }

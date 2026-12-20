@@ -104,3 +104,23 @@ fun albumRoute(name: String, artist: String = "", id: String = ""): String =
  */
 fun androidx.navigation.NavController.navigateSingleTop(route: String) =
     navigate(route) { launchSingleTop = true }
+
+/**
+ * A user's back tap (a toolbar arrow, an Immersive page's back): pops only when there is a page
+ * underneath. A page still entering (STARTED, its animation not settled) can be left, but a second
+ * tap right after a pop does nothing (the page under it is not RESUMED yet), so two quick taps
+ * never empty the NavHost.
+ */
+fun androidx.navigation.NavController.popBackStackSafely(): Boolean {
+    val current = currentBackStackEntry ?: return false
+    if (previousBackStackEntry == null) return false
+    val state = current.lifecycle.currentState
+    val now = android.os.SystemClock.uptimeMillis()
+    if (state != androidx.lifecycle.Lifecycle.State.RESUMED &&
+        (!state.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) || now - lastSafePopAt < SAFE_POP_GAP_MS)) return false
+    lastSafePopAt = now
+    return popBackStack()
+}
+
+private const val SAFE_POP_GAP_MS = 600L
+@Volatile private var lastSafePopAt = 0L

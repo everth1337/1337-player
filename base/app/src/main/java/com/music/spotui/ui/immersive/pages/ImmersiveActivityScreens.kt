@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -106,7 +108,7 @@ fun ImmersiveFriendsScreen(navController: NavController) {
     ImmersivePage(
         title = stringResource(R.string.friends_title),
         // Opened from Home's header (no longer a tab): back to it.
-        onBack = { navController.popBackStack() },
+        onBack = { navController.popBackStackSafely() },
         actions = {
             ImmersiveBarAction(Icons.Rounded.Refresh, stringResource(R.string.friends_refresh), onClick = { state = null; attempt++ })
         },
@@ -203,7 +205,7 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
     ImmersivePage(
         title = title,
         subtitle = if (granted && tracks != null) pluralStringResource(R.plurals.local_files_count, n, n) else null,
-        onBack = { navController.popBackStack() },
+        onBack = { navController.popBackStackSafely() },
         actions = if (granted) {
             { ImmersiveBarAction(Icons.Rounded.Folder, stringResource(R.string.local_folders_button), onClick = { if (LocalMusic.hasPermission(context)) choosingFolders = true else launcher.launch(LocalMusic.permission) }) }
         } else null,
@@ -307,7 +309,7 @@ fun ImmersiveEpisodeScreen(navController: NavController, episodeId: String, fall
     }
 
     val title = episode?.title?.takeIf { it.isNotBlank() } ?: fallbackName
-    ImmersivePage(title = title, onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = title, onBack = { navController.popBackStackSafely() }) {
         item(key = "hero") {
             Column(Modifier.fillMaxWidth().padding(horizontal = Immersive.Gutter), horizontalAlignment = Alignment.CenterHorizontally) {
                 ImmersiveCover(episode?.coverUri, Modifier.fillMaxWidth(0.62f).aspectRatio(1f), Immersive.CoverLarge)
@@ -382,7 +384,7 @@ fun ImmersiveEpisodeScreen(navController: NavController, episodeId: String, fall
 fun ImmersiveQueueScreen(navController: NavController) {
     // Spotify's real queue, pushed by the engine.
     val q by SongPlayer.engineQueue
-    ImmersivePage(title = stringResource(R.string.action_queue_label), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.action_queue_label), onBack = { navController.popBackStackSafely() }) {
         q.current?.let { cur ->
             item(key = "now:header") { SectionHeader(stringResource(R.string.default_notification_channel_name)) }
             item(key = "now") { ImmersiveSongRow(song = cur, playing = true, onClick = {}, onMore = null) }
@@ -391,7 +393,7 @@ fun ImmersiveQueueScreen(navController: NavController) {
             item(key = "queued:header") { SectionHeader(stringResource(R.string.next_in_queue)) }
             itemsIndexed(q.queued, key = { i, it -> "q" + i + it.uid + it.uri }) { _, item ->
                 Column(immersiveItemPlacement()) {
-                    ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                    ImmersiveSwipeToRemove(item.uid + item.uri, stringResource(R.string.immersive_queue_remove), onRemove = { SongPlayer.removeFromQueue(item) }) {
                         Box(Modifier.background(Immersive.Page)) { ImmersiveSongRow(song = item.song, playing = false, onClick = { SongPlayer.skipTo(item) }, onMore = null) }
                     }
                 }
@@ -401,7 +403,7 @@ fun ImmersiveQueueScreen(navController: NavController) {
             item(key = "next:header") { SectionHeader(stringResource(R.string.next_up)) }
             itemsIndexed(q.nextUp, key = { i, it -> "n" + i + it.uid + it.uri }) { _, item ->
                 Column(immersiveItemPlacement()) {
-                    ImmersiveSwipeToRemove(item.uid + item.uri, onRemove = { SongPlayer.removeFromQueue(item) }) {
+                    ImmersiveSwipeToRemove(item.uid + item.uri, stringResource(R.string.immersive_queue_remove), onRemove = { SongPlayer.removeFromQueue(item) }) {
                         Box(Modifier.background(Immersive.Page)) { ImmersiveSongRow(song = item.song, playing = false, onClick = { SongPlayer.skipTo(item) }, onMore = null) }
                     }
                 }

@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -22,7 +24,7 @@ import androidx.compose.ui.unit.dp
 fun ImmersiveHiddenSongsScreen(navController: NavController) {
     val context = LocalContext.current
     val songs = HiddenSongs.songs
-    ImmersivePage(title = stringResource(R.string.hidden_songs_title), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.hidden_songs_title), onBack = { navController.popBackStackSafely() }) {
         if (songs.isEmpty()) immersiveBlock("empty") {
             Text(stringResource(R.string.hidden_songs_empty), style = Immersive.Subhead, textAlign = TextAlign.Center)
         } else immersiveGroup("songs", footerRes = R.string.hidden_songs_detail) {

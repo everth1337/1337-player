@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.podcast
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -194,7 +196,11 @@ fun ImmersiveShowScreen(navController: NavController, showId: String, showName: 
                 }
                 if (pageState is Response.Loading && page == null) immersiveSongListSkeleton(count = 5, keyPrefix = "skeleton:show", alpha = 0.5f)
                 if (pageState is Response.Error && items.isEmpty()) item(key = "error") {
-                    ImmersiveMessageState((pageState as Response.Error).error)
+                    ImmersiveMessageState(
+                        message = stringResource(R.string.page_load_failed),
+                        actionLabel = stringResource(R.string.retry_button),
+                        onAction = { vm.loadShow(showId) },
+                    )
                 }
                 if (tab == 1) item(key = "about") { About(show) }
                 if (tab == 0 && page != null && items.isEmpty() && pageState !is Response.Loading) item(key = "empty") {
@@ -219,7 +225,7 @@ fun ImmersiveShowScreen(navController: NavController, showId: String, showName: 
             ImmersiveTopBar(
                 title = displayName,
                 collapse = rememberHeaderCollapse(listState),
-                onBack = { navController.navigateUp() },
+                onBack = { navController.popBackStackSafely() },
             )
         }
     }

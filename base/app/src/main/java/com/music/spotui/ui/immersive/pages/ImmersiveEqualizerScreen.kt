@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,7 +57,7 @@ fun ImmersiveEqualizerScreen(navController: NavController) {
         }
         return
     }
-    ImmersivePage(title = stringResource(R.string.equalizer_title), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.equalizer_title), onBack = { navController.popBackStackSafely() }) {
         immersiveBlock("scope") {
             Text(stringResource(R.string.equalizer_scope), style = Immersive.Caption, textAlign = TextAlign.Start)
         }

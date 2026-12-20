@@ -108,4 +108,32 @@ class OfflineDownloaderTest {
             assertTrue(OfflineStore.localIdOf(id) < 0)
         }
     }
+
+    @Test fun aFullStorageIsToldApartFromOtherErrors() {
+        assertTrue(OfflineDownloader.isStorageFull(java.io.IOException("write failed: ENOSPC (No space left on device)")))
+        assertTrue(OfflineDownloader.isStorageFull(RuntimeException("copy", java.io.IOException("No space left on device"))))
+        assertTrue(OfflineDownloader.isStorageFull(OfflineDownloader.StorageFull()))
+        assertTrue(!OfflineDownloader.isStorageFull(java.io.IOException("stream HTTP 503")))
+        assertTrue(!OfflineDownloader.isStorageFull(null))
+    }
+
+    @Test fun aDownloadThatCannotFitIsRefusedBeforeItStarts() {
+        val out = java.io.File.createTempFile("space", ".part")
+        try {
+            val free = out.absoluteFile.parentFile!!.usableSpace
+            org.junit.Assume.assumeTrue(free > 0 && free < Long.MAX_VALUE / 4)
+            assertTrue(runCatching { OfflineDownloader.checkSpace(out, free) }.exceptionOrNull() is OfflineDownloader.NoRoom)
+            OfflineDownloader.checkSpace(out, 1_000)
+            OfflineDownloader.checkSpace(out, -1)
+        } finally { out.delete() }
+    }
+
+    @Test fun aCutFlacIsCaughtByItsStreamInfo() {
+        // 200 s of 16-bit stereo at 44.1 kHz: 35 MB of PCM, about half that as FLAC.
+        val info = OfflineDownloader.flacStreamInfo(flacHeader())!!
+        assertNull(OfflineDownloader.flacTruncated(18_000_000, info))
+        assertNull(OfflineDownloader.flacTruncated(8_000_000, info))
+        assertNull(OfflineDownloader.flacTruncated(4_000_000, info))
+        assertTrue(OfflineDownloader.flacTruncated(2_000_000, info) != null)
+    }
 }

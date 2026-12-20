@@ -5,6 +5,8 @@
  */
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
@@ -235,7 +237,7 @@ fun ImmersiveRecentlyPlayedScreen(navController: NavController) {
             }
         }
         FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
-        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })
+        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.popBackStackSafely() })
     }
 }
 

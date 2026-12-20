@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.people
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -39,11 +41,16 @@ import com.music.spotui.ui.navigation.profileRoute
 @Composable
 fun ImmersiveFollowListScreen(navController: NavController, userId: String, followers: Boolean) {
     var people by remember(userId, followers) { mutableStateOf<List<UserRef>?>(null) }
-    LaunchedEffect(userId, followers) {
+    // A list that could not load says so (with Try again) rather than passing for an empty one.
+    var failed by remember(userId, followers) { mutableStateOf(false) }
+    var attempt by remember(userId, followers) { mutableStateOf(0) }
+    LaunchedEffect(userId, followers, attempt) {
         val uri = "spotify:user:$userId"
-        people = runCatching {
+        val result = runCatching {
             if (followers) MyspotiRuntime.api.users.followers(uri) else MyspotiRuntime.api.users.following(uri)
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        people = result.getOrNull()
+        failed = result.isFailure
     }
     val list = people
     val listState = rememberLazyListState()
@@ -58,6 +65,13 @@ fun ImmersiveFollowListScreen(navController: NavController, userId: String, foll
             ) {
                 immersiveLargeTitle(title = title)
                 when {
+                    failed -> item(key = "error") {
+                        ImmersiveMessageState(
+                            message = stringResource(R.string.page_load_failed),
+                            actionLabel = stringResource(R.string.retry_button),
+                            onAction = { failed = false; attempt++ },
+                        )
+                    }
                     list == null -> immersiveSongListSkeleton(count = 8, keyPrefix = "skeleton:follow", circular = true)
                     list.isEmpty() -> item(key = "empty") { ImmersiveMessageState(stringResource(R.string.profile_list_empty)) }
                     else -> items(list, key = { it.uri }) { u ->
@@ -72,7 +86,7 @@ fun ImmersiveFollowListScreen(navController: NavController, userId: String, foll
                     }
                 }
             }
-            ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })
+            ImmersiveTopBar(title = title, listState = listState, onBack = { navController.popBackStackSafely() })
         }
     }
 }

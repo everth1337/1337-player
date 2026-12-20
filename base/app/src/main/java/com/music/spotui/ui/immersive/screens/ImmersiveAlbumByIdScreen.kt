@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -47,7 +49,7 @@ fun ImmersiveAlbumByIdScreen(navController: NavController, name: String, artist:
                 onAction = { failed = false; attempt++ },
                 modifier = Modifier.padding(top = immersiveTopContentPadding()),
             )
-            ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.navigateUp() })
+            ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.popBackStackSafely() })
         }
         else -> BoxWithConstraints(Modifier.fillMaxSize().background(Immersive.Page)) {
             ContextLoading(navController, sleeve = albumSleeve(maxWidth, maxHeight))

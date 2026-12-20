@@ -200,7 +200,7 @@ object LocalPlayer {
             // From a station to a song or back: a station's repeat is off (see applyRepeat).
             applyRepeat(p)
             // The song kept from fading out is left behind: the next one fades as usual.
-            if (p.currentMediaItemIndex != noFadeFor) noFadeFor = -1
+            if (current() !== noFadeFor) noFadeFor = null
             // A song to play again that the player went past by itself: put back, never followed.
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && wentPastRepeat(p, p.previousMediaItemIndex)) return
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) startsAtZero(p)
@@ -365,7 +365,7 @@ object LocalPlayer {
         val plan = DeletedDownloads.plan(tracks.map { t -> gone[t.uri.toString()]?.spotifyTrackId }, cur,
             com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app))
         if (plan.all { it == DeletedDownloads.Fix.KEEP }) return
-        var streamed = 0; var dropped = 0; var droppedBefore = 0
+        var streamed = 0; var dropped = 0
         for (i in plan.indices.reversed()) when (plan[i]) {
             DeletedDownloads.Fix.STREAM -> { swap(p, i, com.music.spotui.extensions.ExtensionAudio.localTrack(gone.getValue(tracks[i].uri.toString()))); streamed++ }
             DeletedDownloads.Fix.DROP -> {
@@ -373,11 +373,10 @@ object LocalPlayer {
                 val t = tracks.removeAt(i)
                 queued -= t; radioSongs -= t
                 unshuffled = unshuffled?.filterNot { it === t }
-                dropped++; if (i < cur) droppedBefore++
+                dropped++
             }
             DeletedDownloads.Fix.KEEP -> Unit
         }
-        if (noFadeFor >= 0) noFadeFor -= droppedBefore
         log("downloads deleted while playing: $streamed songs of the queue play from their source, $dropped left out (offline or no id); ${current()?.title} ends from its open file")
         prefetchNext(p); continueIfLast(p)
         publish()
@@ -391,6 +390,7 @@ object LocalPlayer {
         if (queued.remove(old)) queued += t
         if (radioSongs.remove(old)) radioSongs += t
         if (playingQueued === old) playingQueued = t
+        if (noFadeFor === old) noFadeFor = t
         unshuffled = unshuffled?.map { if (it === old) t else it }
     }
 
@@ -461,7 +461,7 @@ object LocalPlayer {
         else QueueSync.withSpotifyQueue(list, index.coerceIn(0, list.lastIndex))
         tracks.clear(); tracks.addAll(all); unshuffled = null
         // An index kept from fading belonged to the list before: this one fades from its first song.
-        noFadeFor = -1
+        noFadeFor = null
         queued.clear(); playingQueued = null; radioSongs.clear()
         queued += fromSpotify
         // Shuffle on: the picked song, then every other song of the list shuffled, those above it
@@ -1341,8 +1341,8 @@ object LocalPlayer {
     private var fadeMs = 0L
     private var startingFade = false
     private var preparingFade = false
-    /** The item index whose end must not fade (the user sought into its tail, or the fade failed). */
-    private var noFadeFor = -1
+    /** The queue row (by identity: a remove or reorder moves indexes) whose end must not fade (the user sought into its tail, or the fade failed). */
+    private var noFadeFor: LocalTrack? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val tick: Runnable = object : Runnable {
@@ -1361,7 +1361,7 @@ object LocalPlayer {
                 return
             }
             if (!p.isPlaying) return
-            if (!preparingFade && p.currentMediaItemIndex != noFadeFor && canFade(p) &&
+            if (!preparingFade && (noFadeFor == null || current() !== noFadeFor) && canFade(p) &&
                 CrossfadeRamp.shouldStart(CrossfadePref.seconds, p.duration.takeIf { it > 0 } ?: 0L, p.currentPosition)) beginFade(p)
             handler.postDelayed(this, 200)
         }
@@ -1378,6 +1378,7 @@ object LocalPlayer {
     private fun beginFade(p: ExoPlayer) {
         val item = p.currentMediaItem ?: return
         val index = p.currentMediaItemIndex
+        val song = tracks.getOrNull(index)
         val remaining = (p.duration - p.currentPosition).coerceAtLeast(0)
         val fade = minOf(CrossfadeRamp.fadeMs(CrossfadePref.seconds, p.duration), remaining)
         if (fade < 500) return
@@ -1405,7 +1406,7 @@ object LocalPlayer {
                 // What is left of the song now, not when the copy was asked for: a longer fade would
                 // run past the copy's end, the next song not yet at full volume.
                 val length = minOf(fade, (main.duration - main.currentPosition).coerceAtLeast(0))
-                if (length < 500) { noFadeFor = index; return out.release() }
+                if (length < 500) { noFadeFor = song; return out.release() }
                 outgoing = out; fadeMs = length
                 out.play()
                 startingFade = true
@@ -1419,7 +1420,7 @@ object LocalPlayer {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // Could not start the copy: this song ends as usual.
-                preparingFade = false; noFadeFor = index; out.release()
+                preparingFade = false; noFadeFor = song; out.release()
             }
         })
         out.prepare()
@@ -1431,7 +1432,7 @@ object LocalPlayer {
         handler.postDelayed({
             if (preparingFade && outgoing == null) {
                 log("crossfade: the song's second stream not ready in $ready ms, no fade")
-                preparingFade = false; noFadeFor = index; out.release()
+                preparingFade = false; noFadeFor = song; out.release()
             }
         }, ready)
     }
@@ -1516,7 +1517,7 @@ object LocalPlayer {
         endFade()
         exo?.let { p ->
             // A seek into the tail of a song is the user's choice: that song then ends as usual.
-            if (CrossfadeRamp.shouldStart(CrossfadePref.seconds, duration(), ms)) noFadeFor = p.currentMediaItemIndex
+            if (CrossfadeRamp.shouldStart(CrossfadePref.seconds, duration(), ms)) noFadeFor = current()
             if (CastPlayback.active) { CastPlayback.seek(ms); p.seekTo(ms); return }
             val known = knownLength()
             // To the song's end: it ended, and plays again as its repeat says (never the next song then).
@@ -1528,7 +1529,7 @@ object LocalPlayer {
         }
     }
     /**
-     * Shuffle reorders the songs after the current one (and off puts the list's order back),
+     * Shuffle puts the current song first and the rest of the list after it shuffled (and off puts the list's order back),
      * so the queue shown is the order that really plays and can be edited like any list.
      */
     fun setShuffle(on: Boolean) {

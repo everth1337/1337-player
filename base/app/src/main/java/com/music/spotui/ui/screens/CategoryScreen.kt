@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.ui.theme.AppText
 
@@ -76,7 +78,7 @@ fun CategoryScreen(navController: NavController, genre: String, title: String) {
                 contentDescription = stringResource(R.string.accessibility_navigate_back),
                 tint = AppText,
                 modifier = Modifier
-                    .wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStack() }
+                    .wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStackSafely() }
                     .size(40.dp)
                     .padding(8.dp)
             )
@@ -94,7 +96,7 @@ fun CategoryScreen(navController: NavController, genre: String, title: String) {
         when (playlists) {
             is Response.Loading -> Loader()
             is Response.Success -> CategoryGrid((playlists as Response.Success).data, navController)
-            else -> Box(modifier = Modifier.padding(20.dp, 60.dp)) { Snackbar(showMessage = stringResource(R.string.couldnt_load, title)) }
+            else -> com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.couldnt_load, title), Modifier.padding(top = 20.dp)) { viewModel.load(genre) }
         }
     }
 }

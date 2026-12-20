@@ -62,11 +62,39 @@ class RadioFavoritesStoreTest {
         val f = file()
         RadioFavoritesStore.load(f)
         RadioFavoritesStore.add(station("a"))
+        RadioFavoritesStore.awaitWrites()
         f.writeText("{oops")
         RadioFavoritesStore.load(f)
         assertTrue(ids().isEmpty())
         f.writeText(JSONObject().put("version", 2).put("favorites", JSONArray()).toString())
         RadioFavoritesStore.load(f)
         assertTrue(ids().isEmpty())
+    }
+
+    @Test fun anUnreadableFileIsKeptAsideNotWrittenOver() {
+        val f = file()
+        f.writeText("{oops")
+        RadioFavoritesStore.load(f)
+        assertTrue(ids().isEmpty())
+        assertEquals("{oops", File(f.path + ".bad").readText())
+        RadioFavoritesStore.add(station("a"))
+        RadioFavoritesStore.load(f)
+        assertEquals(listOf("a"), ids())
+        assertEquals("{oops", File(f.path + ".bad").readText())
+    }
+
+    @Test fun changesMadeBeforeTheFileIsReadAreKept() {
+        val f = file()
+        RadioFavoritesStore.load(f)
+        RadioFavoritesStore.add(station("a"), now = 1_000)
+        RadioFavoritesStore.add(station("b"), now = 2_000)
+        RadioFavoritesStore.unload()
+        // Tapped while the file is still being read: an add and a removal.
+        RadioFavoritesStore.add(station("c"), now = 3_000)
+        RadioFavoritesStore.remove("a")
+        RadioFavoritesStore.load(f)
+        assertEquals(listOf("c", "b"), ids())
+        RadioFavoritesStore.load(f)
+        assertEquals(listOf("c", "b"), ids())
     }
 }

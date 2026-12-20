@@ -142,10 +142,10 @@ internal fun ImmersiveSegmentedControl(
 /**
  * Swipe a row from right to left to remove it: the row follows the finger over a red strip with
  * a bin, ticks past the threshold, and slides out before [onRemove]. The Classic pages' gesture
- * on the Immersive page colour.
+ * on the Immersive page colour. [label] names what the swipe does (the bin's description).
  */
 @Composable
-internal fun ImmersiveSwipeToRemove(key: Any, onRemove: () -> Unit, content: @Composable () -> Unit) {
+internal fun ImmersiveSwipeToRemove(key: Any, label: String, onRemove: () -> Unit, content: @Composable () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
@@ -164,7 +164,7 @@ internal fun ImmersiveSwipeToRemove(key: Any, onRemove: () -> Unit, content: @Co
             ) {
                 Icon(
                     Icons.Rounded.DeleteOutline,
-                    contentDescription = stringResource(R.string.context_menu_undownload),
+                    contentDescription = label,
                     tint = Color.White,
                     modifier = Modifier.padding(horizontal = 24.dp).size(26.dp),
                 )

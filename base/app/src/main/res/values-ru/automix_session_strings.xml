@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_automix_session">Диджей-сет</string>
+    <string name="settings_automix_session_detail">Переходы могут начинаться с музыкальной части до конца трека. Выключите, чтобы слышать больше от каждой песни.</string>
+    <string name="settings_automix_segue">Переходы по плану</string>
+    <string name="settings_automix_segue_detail">Новый способ выбирать и проигрывать переходы, со строгими ограничениями: некоторые пары могут остаться без сведения. Выключите, чтобы вернуться к прежнему.</string>
+</resources>

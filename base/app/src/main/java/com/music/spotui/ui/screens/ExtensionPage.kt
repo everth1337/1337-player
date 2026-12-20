@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import android.annotation.SuppressLint
 import android.view.View
 import android.webkit.CookieManager
@@ -79,13 +81,13 @@ fun ExtensionPageScreen(navController: NavController, id: String) {
         com.music.spotui.ui.immersive.pages.ImmersiveExtensionPageFrame(
             title = loaded?.getOrNull()?.title ?: e?.name ?: id,
             subtitle = stringResource(R.string.ext_from, e?.name ?: id),
-            onBack = { navController.popBackStack() },
+            onBack = { navController.popBackStackSafely() },
         ) { ExtensionPageBody(id, loaded, hosts, network, any, shield.isNotEmpty()) }
         return
     }
     Column(Modifier.fillMaxSize().background(AppBackground).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(4.dp)) {
-            IconButton(onClick = { navController.popBackStack() }) {
+            IconButton(onClick = { navController.popBackStackSafely() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
             }
             Column {

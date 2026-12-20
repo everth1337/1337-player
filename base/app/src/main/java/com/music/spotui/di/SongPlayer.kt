@@ -471,8 +471,9 @@ object SongPlayer {
     private fun saveLastTrack(
         song: SongsModel, uri: String, liked: Boolean, contextUri: String, contextName: String,
         source: String = com.music.spotui.data.preferences.LastSession.SOURCE_SPOTIFY, queue: List<SongsModel>? = null,
+        queueKey: String = "",
     ) {
-        val key = "$uri|$playing|$liked|$source|$contextUri"
+        val key = saveKey(uri, liked, source, contextUri, queueKey)
         if (uri.isBlank() || key == savedLast) return
         savedLast = key
         savedSource = source; savedAtMs = System.currentTimeMillis(); restoredLocal = false
@@ -489,6 +490,13 @@ object SongPlayer {
             .putBoolean("liked", liked)
             .apply()
     }
+
+    /**
+     * What makes a save new; [queueKey] tells the local player's queues apart (a shuffle or a song
+     * queued keeps the song and the list: without it the new order was never saved).
+     */
+    private fun saveKey(uri: String, liked: Boolean, source: String, contextUri: String, queueKey: String) =
+        "$uri|$playing|$liked|$source|$contextUri|$queueKey"
 
     /**
      * The saved session's position kept current while a song plays (every [POSITION_SAVE_MS]): saved on
@@ -620,6 +628,8 @@ object SongPlayer {
             // extension's song, or their shuffle button could only ever turn it on (reported).
             shuffle = isShuffleOn(),
             episode = !ad && isEpisode,
+            // The local player's speed setting (a Cast device and Spotify play at 1): the lock screen's position moves at it.
+            speed = if (!ad && LocalPlayer.active.value && !routing && !com.music.spotui.cast.CastPlayback.active) LocalPlayer.rate() else 1f,
         ))
         com.music.spotui.widget.NowPlayingWidget.show(Graph.app,
             title = title,
@@ -1518,6 +1528,8 @@ object SongPlayer {
     }
 
     private const val POSITION_SAVE_MS = 10_000L
+    /** The local queue's next songs saved with the session (LastSession keeps 100 songs, the current one first). */
+    private const val SAVED_QUEUE_MAX = 99
 
     /** How long a song sent to Spotify for want of the extensions may take to start there. */
     private const val FALLBACK_START_MS = 10_000L
@@ -3124,7 +3136,14 @@ object SongPlayer {
         }
     }
 
-    fun isPlaying(): Boolean = if (LocalPlayer.active.value && !routing) LocalPlayer.isPlaying() else playing
+    /**
+     * Playing, or to play and waiting for audio: a stall of the local player is not a pause (the
+     * notification said paused and the service left the foreground a minute into it).
+     */
+    fun isPlaying(): Boolean = if (LocalPlayer.active.value && !routing) LocalPlayer.isPlaying() || localStalled() else playing
+
+    /** The local player is to play but waits for audio (a stream that does not keep up, a seek loading). */
+    private fun localStalled() = LocalPlayer.playWhenReady() && LocalPlayer.isBuffering()
     fun getDuration(): Long = if (LocalPlayer.active.value && !routing) LocalPlayer.duration() else durationMs
 
     fun getCurrentPosition(): Long {
@@ -3221,7 +3240,8 @@ object SongPlayer {
             playing = isPlaying; positionMs = pos; positionAt = SystemClock.elapsedRealtime(); durationMs = dur
             // Played on here (another device's resume through the Connect mirror): Spotify no longer waits for a play.
             if (isPlaying) spotifyDue = null
-            bufferingState.value = false
+            // [isPlaying] is the player's play-when-ready: to play but still waiting for audio is loading, not paused.
+            bufferingState.value = isPlaying && LocalPlayer.isBuffering()
             // A song an extension streams keeps its Spotify uri: its lyrics, Canvas and artists load as for Spotify.
             val uri = if (trackId.isNotBlank()) SPOTIFY_TRACK_PREFIX + trackId else "local:${t.id}"
             val songChanged = _nowPlaying.value.uri != uri
@@ -3247,10 +3267,24 @@ object SongPlayer {
                 else com.music.spotui.data.local.ListenHistory.Source.LOCAL
             trackListen("local:${t.id}", song, source, isPlaying)
             // An extension's stream or a download (it has a Spotify id): kept to come back to at launch.
+            // A download is saved with its Spotify id ([localSong] gives it none): saved without it, it
+            // was left out and the session came back streamed, or not at all.
             if (likeUri != null) {
-                val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { it.spotifyTrackId.isNotBlank() }
-                saveLastTrack(song.copy(coverUri = cover), likeUri, liked, LocalPlayer.contextUri, LocalPlayer.contextName,
-                    com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, listOf(song) + rest)
+                val upcoming = LocalPlayer.upcoming()
+                val queueKey = "${LocalPlayer.shuffled}:${LocalPlayer.queuedCount()}:" +
+                    upcoming.fold(t.id.hashCode()) { h, (_, u) -> 31 * h + u.id.hashCode() }
+                val source = com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL
+                if (saveKey(likeUri, liked, source, LocalPlayer.contextUri, queueKey) != savedLast) {
+                    val store = com.music.spotui.data.offline.OfflineStore
+                    val downloads = store.list().associateBy { store.localIdOf(it.trackId) }
+                    fun saved(x: com.music.spotui.data.local.LocalTrack) = localSong(x).let { s ->
+                        if (s.spotifyTrackId.isNotBlank()) s else s.copy(spotifyTrackId = downloads[x.id]?.trackId.orEmpty())
+                    }
+                    val rest = upcoming.asSequence().map { saved(it.second) }.filter { it.spotifyTrackId.isNotBlank() }.take(SAVED_QUEUE_MAX).toList()
+                    val first = song.copy(coverUri = cover, spotifyTrackId = song.spotifyTrackId.ifBlank { LocalPlayer.spotifyIdOf(t) })
+                    saveLastTrack(first, likeUri, liked, LocalPlayer.contextUri, LocalPlayer.contextName,
+                        source, listOf(first.copy(coverUri = song.coverUri)) + rest, queueKey)
+                }
             }
         }
     }

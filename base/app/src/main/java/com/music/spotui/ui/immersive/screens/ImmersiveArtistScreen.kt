@@ -4,6 +4,8 @@
  */
 package com.music.spotui.ui.immersive.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -150,7 +152,7 @@ fun ImmersiveArtistScreen(navController: NavController, artistName: String, arti
                     onAction = { artistViewModel.loadArtistOverview(artistName, artistId) },
                     modifier = Modifier.padding(top = immersiveTopBarHeight()),
                 )
-                ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.navigateUp() })
+                ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.popBackStackSafely() })
             }
             is Response.Success -> ArtistOverviewContent(navController, artistViewModel, state.data, artistName, artHeight)
         }
@@ -171,7 +173,7 @@ private fun ArtistLoading(navController: NavController, artistName: String, artH
             item(key = "header") { ArtistNameHeader(name = artistName, artHeight = artHeight) }
             immersiveDetailSkeleton(isArtist = true)
         }
-        ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.navigateUp() })
+        ImmersiveTopBar(title = "", collapse = { 0f }, onBack = { navController.popBackStackSafely() })
     }
 }
 
@@ -477,7 +479,7 @@ private fun ArtistOverviewContent(
         ImmersiveTopBar(
             title = displayName,
             collapse = collapse,
-            onBack = { navController.navigateUp() },
+            onBack = { navController.popBackStackSafely() },
             actions = {
                 ImmersiveBarAction(
                     icon = Icons.Rounded.MoreHoriz,

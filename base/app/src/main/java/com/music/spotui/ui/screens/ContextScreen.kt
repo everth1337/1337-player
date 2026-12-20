@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.TrackSectionSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.music.spotui.ui.components.titleMarquee
@@ -265,11 +267,24 @@ class ContextViewModel(
     }
 
     private var warmedFor = ""
+    /** Liked Songs' live updates (likedTaps / likedChanges): one pair at a time, a reload replaces them. */
+    private val likedJobs = mutableListOf<kotlinx.coroutines.Job>()
+    private var likedGeneration = 0
+
+    /** Starts one of Liked Songs' live updates, unless a newer load() has begun since [generation]. */
+    private fun keepLiked(generation: Int, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = synchronized(likedJobs) {
+        if (generation == likedGeneration) likedJobs += viewModelScope.launch(Dispatchers.IO, block = block)
+    }
 
     fun load(type: String, id: String) {
         lastType = type; lastId = id
         if (key == "$type:$id") return
         key = "$type:$id"
+        val generation = synchronized(likedJobs) {
+            likedJobs.forEach { it.cancel() }
+            likedJobs.clear()
+            ++likedGeneration
+        }
         // A page seen recently is on screen from the first frame (no blank, then pop,
         // in the middle of the slide); the network still refreshes it behind.
         recent[key]?.let { _page.value = it }
@@ -308,7 +323,7 @@ class ContextViewModel(
                     recent[key!!] = updated
                 }
                 // An unlike leaves the list on the tap, before Spotify has answered (reported: slow).
-                viewModelScope.launch(Dispatchers.IO) {
+                keepLiked(generation) {
                     SongPlayer.likedTaps.collect { (id, liked) ->
                         if (liked) return@collect
                         val current = (_page.value as? Response.Success)?.data ?: return@collect
@@ -317,7 +332,7 @@ class ContextViewModel(
                 }
                 // Once Spotify took it, the newest songs are read again: at once, then once more
                 // in case the first read still had the old list.
-                viewModelScope.launch(Dispatchers.IO) {
+                keepLiked(generation) {
                     SongPlayer.likedChanges.drop(1).collectLatest {
                         api.mergeLikedHead()?.let(::show)
                         kotlinx.coroutines.delay(2_500)
@@ -851,7 +866,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .padding(12.dp)
-                        .wideClickable { navController.navigateUp() }
+                        .wideClickable { navController.popBackStackSafely() }
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.35f))
@@ -1204,7 +1219,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp).wideClickable(horizontal = 8.dp, vertical = 8.dp) { navController.navigateUp() }.size(40.dp),
+            modifier = Modifier.padding(horizontal = 8.dp).wideClickable(horizontal = 8.dp, vertical = 8.dp) { navController.popBackStackSafely() }.size(40.dp),
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText)
         }

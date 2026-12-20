@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import com.music.spotui.data.preferences.TransitionPref.Mode as TransitionMode
 import androidx.activity.compose.BackHandler
@@ -116,7 +118,7 @@ fun ImmersiveSettingsScreen(navController: NavController) {
     val pop: () -> Unit = { pushing = false; stack.removeAt(stack.lastIndex) }
     BackHandler(enabled = stack.isNotEmpty(), onBack = pop)
     val open: (SettingsPage) -> Unit = { pushing = true; stack += it }
-    val back: () -> Unit = { if (stack.isNotEmpty()) pop() else navController.popBackStack() }
+    val back: () -> Unit = { if (stack.isNotEmpty()) pop() else navController.popBackStackSafely() }
     AnimatedContent(
         targetState = page,
         transitionSpec = {

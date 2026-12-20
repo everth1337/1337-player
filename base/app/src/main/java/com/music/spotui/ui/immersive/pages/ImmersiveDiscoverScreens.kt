@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +83,7 @@ fun ImmersiveNewReleasesScreen(navController: NavController) {
     }
     // Large windows: more releases per row (two on phones).
     val cols = com.music.spotui.ui.components.windowSize().columns(2, 220.dp)
-    ImmersivePage(title = stringResource(R.string.browse_new_releases), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.browse_new_releases), onBack = { navController.popBackStackSafely() }) {
         fun section(key: String, title: Int, list: List<ReleaseTile>?) {
             item(key = "$key:header") { SectionHeader(stringResource(title)) }
             when {
@@ -116,7 +118,7 @@ fun ImmersiveNewReleasesScreen(navController: NavController) {
 fun ImmersiveEpisodesScreen(navController: NavController) {
     val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getSavedEpisodes() }
     var filter by remember { mutableStateOf(com.music.spotui.data.preferences.PodcastPrefs.libraryFilter()) }
-    ImmersivePage(title = stringResource(R.string.your_episodes_title), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.your_episodes_title), onBack = { navController.popBackStackSafely() }) {
         val list = episodes
         when {
             list == null -> immersiveSongListSkeleton(count = 7)
@@ -171,7 +173,7 @@ fun ImmersiveEpisodesScreen(navController: NavController) {
 @Composable
 fun ImmersiveNewEpisodesScreen(navController: NavController) {
     val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getNewEpisodes() }
-    ImmersivePage(title = stringResource(R.string.new_episodes_title), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.new_episodes_title), onBack = { navController.popBackStackSafely() }) {
         val list = episodes
         when {
             list == null -> immersiveSongListSkeleton(count = 7)
@@ -207,7 +209,7 @@ fun ImmersiveRecapScreen(navController: NavController) {
         value = withContext(Dispatchers.IO) { ListenHistory.recap(System.currentTimeMillis() - periods[period].second * 86_400_000L) }
     }
     val recap = loaded ?: ListenHistory.Recap(0, 0, emptyMap(), emptyList(), emptyList(), emptyList())
-    ImmersivePage(title = stringResource(R.string.recap_title), onBack = { navController.popBackStack() }) {
+    ImmersivePage(title = stringResource(R.string.recap_title), onBack = { navController.popBackStackSafely() }) {
         item(key = "tabs") {
             ImmersiveSegmentedControl(
                 options = listOf(stringResource(R.string.stats_tab_spotify), stringResource(R.string.stats_tab_phone)),

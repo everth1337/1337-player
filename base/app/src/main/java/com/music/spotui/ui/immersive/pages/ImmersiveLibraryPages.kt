@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -156,7 +158,7 @@ fun ImmersiveFolderScreen(navController: NavController, uri: String, initialName
                 onMenu = { itemMenu = it },
             )
         }
-        ImmersiveTopBar(title = name, collapse = rememberTopBarCollapse(listState), onBack = { navController.navigateUp() }) {
+        ImmersiveTopBar(title = name, collapse = rememberTopBarCollapse(listState), onBack = { navController.popBackStackSafely() }) {
             ImmersiveBarAction(Icons.Rounded.MoreHoriz, stringResource(R.string.content_description_context_menu), onClick = { menu = true })
         }
     }
@@ -172,18 +174,37 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
     val playlist = LocalPlaylists.playlists[id]
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    // This page's own entry: a gone playlist closes the page only while it is still on top
+    // (deleting it pops the page already; popping again would close the page underneath).
+    val entry = remember { navController.currentBackStackEntry }
     if (playlist == null) {
-        LaunchedEffect(Unit) { navController.navigateUp() }
+        LaunchedEffect(Unit) { if (navController.currentBackStackEntry == entry) navController.popBackStack() }
         return
     }
     if (menu) ImmersiveSheet(onDismiss = { menu = false }) {
         ImmersiveSheetRow(Icons.Rounded.Edit, stringResource(R.string.local_rename), onClick = { menu = false; renaming = true })
         ImmersiveSheetRow(Icons.Rounded.DeleteOutline, stringResource(R.string.local_delete_playlist), destructive = true, onClick = {
             menu = false
-            navController.navigateUp()
-            LocalPlaylists.delete(id)
+            deleting = true
         })
     }
+    if (deleting) ImmersiveAlertDialog(
+        onDismissRequest = { deleting = false },
+        text = { Text(stringResource(R.string.local_playlist_delete_confirm, playlist.name), style = Immersive.Body) },
+        confirmButton = {
+            TextButton(onClick = {
+                deleting = false
+                if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                LocalPlaylists.delete(id)
+            }) { Text(stringResource(R.string.actions_picker_delete), style = Immersive.BodyStrong.copy(color = Immersive.Destructive)) }
+        },
+        dismissButton = {
+            TextButton(onClick = { deleting = false }) {
+                Text(stringResource(R.string.cancel), style = Immersive.BodyStrong.copy(color = Immersive.Accent))
+            }
+        },
+    )
     if (renaming) ImmersiveNameDialog(
         stringResource(R.string.local_rename), playlist.name, stringResource(R.string.local_rename),
         onDismiss = { renaming = false },
@@ -196,7 +217,7 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
         title = playlist.name,
         subtitle = stringResource(R.string.local_playlist_subtitle) + " • " +
             pluralStringResource(R.plurals.add_to_playlist_subtitle_songs_count, playlist.items.size, playlist.items.size.toString()),
-        onBack = { navController.navigateUp() },
+        onBack = { navController.popBackStackSafely() },
         actions = {
             ImmersiveBarAction(Icons.Rounded.MoreHoriz, stringResource(R.string.content_description_context_menu), onClick = { menu = true })
         },
@@ -221,7 +242,7 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
         itemsIndexed(playlist.items, key = { _, item -> item.key }) { index, item ->
             val current = LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
             Column(Modifier.animateItem()) {
-                ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
+                ImmersiveSwipeToRemove(item.key, stringResource(R.string.context_menu_remove_from_playlist), onRemove = { LocalPlaylists.remove(id, item.key) }) {
                     ImmersiveListRow(
                         title = item.title,
                         subtitle = item.artist.ifBlank { null },

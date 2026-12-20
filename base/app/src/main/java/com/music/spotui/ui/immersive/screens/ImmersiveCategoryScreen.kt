@@ -5,6 +5,8 @@
  */
 package com.music.spotui.ui.immersive.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.immersive.shell.immersiveHazeSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -85,11 +87,15 @@ fun ImmersiveCategoryScreen(navController: NavController, genre: String, title: 
                     }
                 }
                 else -> item(key = "category:error", span = { GridItemSpan(maxLineSpan) }) {
-                    ImmersiveMessageState(stringResource(R.string.couldnt_load, title))
+                    ImmersiveMessageState(
+                        message = stringResource(R.string.couldnt_load, title),
+                        actionLabel = stringResource(R.string.retry_button),
+                        onAction = { viewModel.load(genre) },
+                    )
                 }
             }
         }
-        ImmersiveTopBar(title, collapse, onBack = { navController.popBackStack() })
+        ImmersiveTopBar(title, collapse, onBack = { navController.popBackStackSafely() })
     }
 }
 

@@ -23,6 +23,10 @@ class DownloadForegroundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var promoted = false
+    // Songs downloaded since the service started (failed or removed ones not counted): with the
+    // queue left this gives a real progress bar.
+    private val doneAtStart = OfflineDownloader.completed.get()
+    private var lastShown = ""
     private val update = object : Runnable {
         override fun run() {
             val left = OfflineDownloader.pendingCount()
@@ -32,8 +36,10 @@ class DownloadForegroundService : Service() {
                 stopSelf()
                 return
             }
-            getSystemService(NotificationManager::class.java).notify(ID, notification(left))
-            handler.postDelayed(this, 5_000)
+            val shown = "$left/${done()}"
+            if (shown != lastShown) getSystemService(NotificationManager::class.java).notify(ID, notification(left))
+            lastShown = shown
+            handler.postDelayed(this, 2_000)
         }
     }
 
@@ -44,7 +50,9 @@ class DownloadForegroundService : Service() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL,
             getString(R.string.player_download_channel), NotificationManager.IMPORTANCE_LOW))
         try {
-            startForeground(ID, notification(OfflineDownloader.pendingCount()), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            val left = OfflineDownloader.pendingCount()
+            lastShown = "$left/0"
+            startForeground(ID, notification(left), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             promoted = true
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:downloads").apply {
@@ -94,6 +102,8 @@ class DownloadForegroundService : Service() {
         super.onDestroy()
     }
 
+    private fun done() = OfflineDownloader.completed.get() - doneAtStart
+
     private fun openPlayer() = PendingIntent.getActivity(this, ID,
         Intent(this, app.myspoti.MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -108,7 +118,14 @@ class DownloadForegroundService : Service() {
             .setContentText(getString(R.string.player_download_remaining, left))
             .setContentIntent(openPlayer()).setOnlyAlertOnce(true).setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setProgress(0, 0, true)
+            .apply {
+                val done = done()
+                val total = done + left
+                if (done > 0 && total > 0) {
+                    setSubText(getString(R.string.player_download_progress, done, total))
+                    setProgress(total, done, false)
+                } else setProgress(0, 0, true)
+            }
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.downloads_stop_all_title), stop)
             .build()
     }

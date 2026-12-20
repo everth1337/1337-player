@@ -1,6 +1,7 @@
 <resources>
     <string name="player_download_channel">1337 Player · Downloads</string>
     <string name="player_download_remaining">Remaining in queue: %1$d</string>
+    <string name="player_download_progress">%1$d of %2$d downloaded</string>
     <string name="player_download_queued">Waiting in queue</string>
     <string name="track_sort_downloaded">Download date</string>
     <string name="player_sort_label">Sort: %1$s</string>
@@ -42,4 +43,6 @@
     <string name="nexi_download_hint">For AAC downloads, choose the small file size in download quality. Wait for the download to finish before going offline. Music comes from the selected source, not Spotify.</string>
     <string name="downloads_retry_failed_title">Retry failed downloads (%1$d)</string>
     <string name="downloads_retry_failed_detail">Songs whose source did not answer go back into the queue.</string>
+    <string name="downloads_storage_full">Storage full: downloads paused. Free up space, then open 1337 Player again to resume.</string>
+    <string name="podcast_download_storage_full">Not enough storage for this episode. Free up space and try again.</string>
 </resources>

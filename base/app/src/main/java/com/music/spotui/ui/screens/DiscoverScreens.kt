@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
@@ -78,7 +80,7 @@ private fun ScreenHeader(title: String, navController: NavController) {
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = stringResource(R.string.accessibility_navigate_back),
             tint = AppText,
-            modifier = Modifier.wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStack() }.size(40.dp).padding(8.dp),
+            modifier = Modifier.wideClickable(horizontal = 8.dp, vertical = 10.dp) { navController.popBackStackSafely() }.size(40.dp).padding(8.dp),
         )
         Text(title, fontWeight = FontWeight.Bold, color = AppText, fontSize = 22.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp))
@@ -130,10 +132,10 @@ fun NewReleasesScreen(navController: NavController) {
             modifier = Modifier.fillMaxSize(),
         ) {
             fun section(title: Int, list: List<ReleaseTile>?) {
-                item(span = { GridItemSpan(2) }) { SectionTitle(stringResource(title)) }
+                item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle(stringResource(title)) }
                 when {
-                    list == null -> item(span = { GridItemSpan(2) }) { Loading() }
-                    list.isEmpty() -> item(span = { GridItemSpan(2) }) {
+                    list == null -> item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+                    list.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(stringResource(R.string.nothing_here), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(16.dp, 4.dp))
                     }
                     else -> items(list, key = { "$title:${it.id}" }) { t ->

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowCircleDown
@@ -324,6 +325,17 @@ fun ImmersiveSongOptionsSheet(
             if (isRadio) com.music.spotui.radio.RadioPlayer.share(context)
             else SpotifyCode.show(ShareTarget("spotify:track:${song.spotifyTrackId}", song.title, song.singer, song.coverUri))
             onDismiss()
+        }
+        if (nowPlaying && !isRadio) {
+            // The Classic player's "Share as image": a story card of the song playing. Rendered
+            // in the app's scope, so closing the sheet does not cut it short.
+            ImmersiveSheetRow(Icons.Rounded.Image, stringResource(R.string.share_as_image)) {
+                onDismiss()
+                app.myspoti.host.android.MyspotiRuntime.scope.launch {
+                    com.music.spotui.ui.components.ShareCard.share(
+                        context, song.title, song.singer, song.coverUri, context.getString(R.string.action_share_label))
+                }
+            }
         }
         if (nowPlaying) {
             ImmersiveSheetRow(

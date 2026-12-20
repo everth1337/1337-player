@@ -62,7 +62,14 @@ class EpisodeViewModel constructor(
         _episode.value = episode.copy(played = played)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { api.setEpisodePlayed("spotify:episode:${episode.url.removePrefix("episode:")}", played) }
-                .onFailure { kotlinx.coroutines.withContext(Dispatchers.Main) { finished.value = episode.played } }
+                .onFailure {
+                    // Spotify refused: the mark and the episode both go back to what they were
+                    // (unless a later tap already changed them).
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        if (finished.value == played) finished.value = episode.played
+                        _episode.value?.let { if (it.url == episode.url && it.played == played) _episode.value = it.copy(played = episode.played) }
+                    }
+                }
         }
     }
 }

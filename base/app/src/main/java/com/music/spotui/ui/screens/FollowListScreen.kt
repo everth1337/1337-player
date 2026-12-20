@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.AppMuted
 
@@ -58,11 +60,16 @@ fun followListRoute(userId: String, followers: Boolean): String =
 @Composable
 fun FollowListScreen(navController: NavController, userId: String, followers: Boolean) {
     var people by remember(userId, followers) { mutableStateOf<List<UserRef>?>(null) }
-    LaunchedEffect(userId, followers) {
+    // A list that could not load says so (with Try again) rather than passing for an empty one.
+    var failed by remember(userId, followers) { mutableStateOf(false) }
+    var attempt by remember(userId, followers) { mutableStateOf(0) }
+    LaunchedEffect(userId, followers, attempt) {
         val uri = "spotify:user:$userId"
-        people = runCatching {
+        val result = runCatching {
             if (followers) MyspotiRuntime.api.users.followers(uri) else MyspotiRuntime.api.users.following(uri)
-        }.getOrDefault(emptyList())
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        people = result.getOrNull()
+        failed = result.isFailure
     }
     val list = people
     LazyColumn(
@@ -73,7 +80,7 @@ fun FollowListScreen(navController: NavController, userId: String, followers: Bo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText,
-                    modifier = Modifier.pressable(0.96f) { navController.navigateUp() }.padding(16.dp).size(26.dp),
+                    modifier = Modifier.pressable(0.96f) { navController.popBackStackSafely() }.padding(16.dp).size(26.dp),
                 )
                 Text(
                     stringResource(if (followers) R.string.profile_followers_title else R.string.profile_following_title),
@@ -82,6 +89,9 @@ fun FollowListScreen(navController: NavController, userId: String, followers: Bo
             }
         }
         when {
+            failed -> item {
+                com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) { failed = false; attempt++ }
+            }
             list == null -> item { com.music.spotui.ui.components.SkeletonList(count = 8, round = true) }
             list.isEmpty() -> item {
                 Text(stringResource(R.string.profile_list_empty), color = AppMuted, fontSize = 15.sp,

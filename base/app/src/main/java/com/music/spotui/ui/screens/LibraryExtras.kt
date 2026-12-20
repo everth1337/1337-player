@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.theme.AppDestructive
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
@@ -340,7 +342,7 @@ private fun PageHeader(title: String, subtitle: String?, navController: NavContr
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(44.dp).clip(CircleShape).pressable { navController.navigateUp() },
+            modifier = Modifier.size(44.dp).clip(CircleShape).pressable { navController.popBackStackSafely() },
         ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText) }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
             Text(title, color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -469,20 +471,33 @@ fun LocalPlaylistScreen(navController: NavController, id: String) {
     val playlist = LocalPlaylists.playlists[id]
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    // This page's own entry: a gone playlist closes the page only while it is still on top
+    // (deleting it pops the page already; popping again would close the page underneath).
+    val entry = remember { navController.currentBackStackEntry }
     if (playlist == null) {
-        LaunchedEffect(Unit) { navController.navigateUp() }
+        LaunchedEffect(Unit) { if (navController.currentBackStackEntry == entry) navController.popBackStack() }
         return
     }
     if (menu) com.music.spotui.ui.components.LookSheet(onDismissRequest = { menu = false }, containerColor = SheetColor) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             SheetRow(Icons.Outlined.Edit, stringResource(R.string.local_rename)) { menu = false; renaming = true }
-            SheetRow(Icons.Outlined.Delete, stringResource(R.string.local_delete_playlist)) {
-                menu = false
-                navController.navigateUp()
-                LocalPlaylists.delete(id)
-            }
+            SheetRow(Icons.Outlined.Delete, stringResource(R.string.local_delete_playlist)) { menu = false; deleting = true }
         }
     }
+    if (deleting) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { deleting = false },
+        containerColor = SheetColor,
+        text = { Text(stringResource(R.string.local_playlist_delete_confirm, playlist.name), color = AppText) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                deleting = false
+                if (navController.currentBackStackEntry == entry) navController.popBackStack()
+                LocalPlaylists.delete(id)
+            }) { Text(stringResource(R.string.actions_picker_delete), color = AppDestructive) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.cancel), color = AppText) } },
+    )
     if (renaming) NameDialog(stringResource(R.string.local_rename), playlist.name, stringResource(R.string.local_rename),
         onDismiss = { renaming = false }) { renaming = false; LocalPlaylists.rename(id, it) }
     Column(Modifier.fillMaxSize().background(AppBackground)) {

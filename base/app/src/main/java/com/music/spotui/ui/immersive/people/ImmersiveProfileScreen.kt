@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.people
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -219,7 +221,7 @@ fun ImmersiveProfileScreen(navController: NavController, userId: String, userNam
             ImmersiveTopBar(
                 title = displayName,
                 collapse = rememberHeaderCollapse(listState),
-                onBack = { navController.navigateUp() },
+                onBack = { navController.popBackStackSafely() },
                 actions = {
                     val b = blocked
                     if (!me && b != null) Box {

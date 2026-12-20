@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.theme.AppText
 
 import app.myspoti.engine.R
@@ -48,7 +50,7 @@ fun AlbumByIdScreen(navController: NavController, name: String, artist: String, 
         failed -> Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText,
-                modifier = Modifier.pressable(0.96f) { navController.navigateUp() }.padding(16.dp).size(26.dp),
+                modifier = Modifier.pressable(0.96f) { navController.popBackStackSafely() }.padding(16.dp).size(26.dp),
             )
             ErrorRetry(stringResource(R.string.album_not_found)) { failed = false; attempt++ }
         }

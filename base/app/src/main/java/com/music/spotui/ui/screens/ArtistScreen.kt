@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.titleMarquee
 import com.music.spotui.ui.components.secondaryClick
 import com.music.spotui.ui.components.widePressable
@@ -115,7 +117,7 @@ fun ArtistScreen(navController: NavController, artistName: String, artistId: Str
                 androidx.compose.material3.Icon(
                     androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
                     stringResource(R.string.accessibility_navigate_back), tint = AppText,
-                    modifier = Modifier.pressable(0.96f) { navController.navigateUp() }.padding(16.dp).size(26.dp),
+                    modifier = Modifier.pressable(0.96f) { navController.popBackStackSafely() }.padding(16.dp).size(26.dp),
                 )
                 com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) {
                     artistViewModel.loadArtistOverview(artistName, artistId)
@@ -238,7 +240,7 @@ private fun ArtistOverviewContent(
                     modifier = Modifier
                         .statusBarsPadding()
                         .padding(12.dp)
-                        .wideClickable { navController.navigateUp() }
+                        .wideClickable { navController.popBackStackSafely() }
                         .size(40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.35f)),
@@ -564,7 +566,7 @@ private fun ArtistOverviewContent(
         ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.accessibility_navigate_back), tint = AppText,
-                modifier = Modifier.wideClickable(horizontal = 12.dp, vertical = 15.dp) { navController.navigateUp() }.size(26.dp),
+                modifier = Modifier.wideClickable(horizontal = 12.dp, vertical = 15.dp) { navController.popBackStackSafely() }.size(26.dp),
             )
             Text(
                 displayName, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
@@ -806,9 +808,9 @@ fun ArtistReleasesScreen(navController: NavController, artistName: String, artis
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "",
+                        contentDescription = stringResource(R.string.accessibility_navigate_back),
                         tint = AppText,
-                        modifier = Modifier.widePressable(horizontal = 16.dp, vertical = 12.dp, pressedScale = 0.96f) { navController.navigateUp() }
+                        modifier = Modifier.widePressable(horizontal = 16.dp, vertical = 12.dp, pressedScale = 0.96f) { navController.popBackStackSafely() }
                             .size(26.dp),
                     )
                     Spacer(Modifier.width(16.dp))
@@ -831,7 +833,7 @@ fun ArtistReleasesScreen(navController: NavController, artistName: String, artis
                     }
                     if (featuredOn.isNotEmpty()) {
                         Spacer(Modifier.width(8.dp))
-                        ReleaseFilterChip("Featured on", filter == "featured") {
+                        ReleaseFilterChip(stringResource(R.string.immersive_detail_featured_on), filter == "featured") {
                             filter = if (filter == "featured") "" else "featured"
                         }
                     }
@@ -839,6 +841,11 @@ fun ArtistReleasesScreen(navController: NavController, artistName: String, artis
             }
             if (overview is Response.Loading) {
                 item { Loader() }
+            }
+            if (overview is Response.Error) item {
+                com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) {
+                    artistViewModel.loadArtistOverview(artistName, artistId)
+                }
             }
             // One key per row across the whole list (the latest release is also among the albums).
             val albumKeys = rowKeys("album", albums) { it.spotifyId.ifBlank { it.name } }

@@ -1,5 +1,7 @@
 package com.music.spotui.ui.immersive.pages
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -119,7 +121,7 @@ fun ImmersiveWhatsNewScreen(navController: NavController) {
             }
         }
         FastScrollbar(listState, Modifier.align(Alignment.CenterEnd))
-        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.navigateUp() })
+        ImmersiveTopBar(title = title, listState = listState, onBack = { navController.popBackStackSafely() })
     }
 }
 

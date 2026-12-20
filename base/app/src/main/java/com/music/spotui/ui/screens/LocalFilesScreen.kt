@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.theme.headerTint
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
@@ -193,7 +195,7 @@ fun LocalFilesScreen(navController: NavController) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.statusBarsPadding().padding(12.dp).size(40.dp).clip(CircleShape)
-                .background(AppBackground.copy(alpha = 0.4f)).pressable { navController.navigateUp() },
+                .background(AppBackground.copy(alpha = 0.4f)).pressable { navController.popBackStackSafely() },
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText)
         }

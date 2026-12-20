@@ -1,5 +1,7 @@
 package com.music.spotui.ui.screens
 
+import com.music.spotui.ui.navigation.popBackStackSafely
+
 import com.music.spotui.ui.components.TrackSectionSaver
 import com.music.spotui.ui.components.widePressable
 import com.music.spotui.ui.theme.AppDestructive
@@ -350,7 +352,7 @@ fun DownloadsScreen(navController: NavController) {
         }
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.statusBarsPadding().padding(12.dp).widePressable { navController.navigateUp() }
+            modifier = Modifier.statusBarsPadding().padding(12.dp).widePressable { navController.popBackStackSafely() }
                 .size(40.dp).clip(CircleShape).background(AppBackground.copy(alpha = 0.4f)),
         ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.accessibility_navigate_back), tint = AppText)

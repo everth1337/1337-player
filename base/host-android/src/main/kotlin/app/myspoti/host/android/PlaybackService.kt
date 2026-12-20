@@ -52,6 +52,8 @@ data class NowPlayingInfo(
     val shuffle: Boolean = false,
     /** A podcast episode: the notification offers 15 s skips, the headset next / previous skip 15 s. */
     val episode: Boolean = false,
+    /** The playback speed (the local player's setting; 1 for Spotify): the system extrapolates the position with it. */
+    val speed: Float = 1f,
 ) {
     /**
      * Audio goes on, or is about to: a song plays or loads, or an ad break runs. An ad is shown
@@ -65,7 +67,23 @@ data class NowPlayingInfo(
     /** Everything but the position: a moving position alone is not a new state. */
     fun sameAs(other: NowPlayingInfo) = id == other.id && title == other.title && artist == other.artist &&
         album == other.album && coverUrl == other.coverUrl && durationMs == other.durationMs &&
-        playing == other.playing && buffering == other.buffering && liked == other.liked && shuffle == other.shuffle && episode == other.episode
+        playing == other.playing && buffering == other.buffering && liked == other.liked && shuffle == other.shuffle && episode == other.episode &&
+        speed == other.speed
+
+    /**
+     * Where the system puts the position [elapsedMs] after this state was published: it moves on
+     * at [speed] while playing (not while loading), else stays.
+     */
+    fun positionAfter(elapsedMs: Long): Long =
+        if (playing && !buffering) positionMs + (elapsedMs.coerceAtLeast(0L) * speed).toLong() else positionMs
+
+    /**
+     * [next] has to reach the session after this state was published [elapsedMs] ago: anything
+     * but the position changed, or the position is more than [driftMs] off where the system
+     * extrapolated it (a seek, a stall, a speed the system did not know).
+     */
+    fun needsRepublish(next: NowPlayingInfo, elapsedMs: Long, driftMs: Long): Boolean =
+        !sameAs(next) || kotlin.math.abs(next.positionMs - positionAfter(elapsedMs)) > driftMs
 
     companion object {
         /** The [id] the app gives an ad break (the screens then say "Advertisement"). */
@@ -285,6 +303,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         // Every surface fed from here (notification, lock screen, car, Bluetooth) is large: the queue and
         // the lists hand over the 64/300 px id, whatever the caller did; also the key of the cover cache.
         val info = raw.coverUrl?.let { raw.copy(coverUrl = Covers.large(it)) } ?: raw
+        // What the session now holds, and since when: [update] compares the next states with it.
+        applied = raw; appliedAt = android.os.SystemClock.elapsedRealtime()
         // A bitmap recycled behind our back (issue #77: "cannot use a recycled source in createBitmap"
         // thrown by MediaMetadata.Builder.build) is dropped and fetched again, never handed to the session.
         if (cover?.isRecycled == true) { cover = null; lastCoverUrl = null }
@@ -325,7 +345,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
                 if (info.liked) R.drawable.msp_ic_liked else R.drawable.msp_ic_like)
             .addCustomAction(ACTION_SHUFFLE, getString(if (info.shuffle) R.string.msp_shuffle_off else R.string.msp_shuffle_on),
                 if (info.shuffle) R.drawable.msp_ic_shuffle_on else R.drawable.msp_ic_shuffle)
-            .setState(state, info.positionMs, if (info.playing && !info.buffering) 1f else 0f)
+            .setState(state, info.positionMs, if (info.playing && !info.buffering) info.speed else 0f)
             .setActiveQueueItemId(QueueSync.activeRow(queue, activeQueueId, info.title, info.artist))
             .build())
     }
@@ -702,6 +722,13 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
         @Volatile private var instance: PlaybackService? = null
         @Volatile private var current: NowPlayingInfo? = null
+        /**
+         * The state last given to the session (not the last one reported, most of which are
+         * skipped) and its [android.os.SystemClock.elapsedRealtime]: a position is compared with
+         * where the system extrapolated that one (see [update]).
+         */
+        @Volatile private var applied: NowPlayingInfo? = null
+        @Volatile private var appliedAt = 0L
         /** The queue the car shows, kept like [current] until the session exists (see [updateQueue]). */
         @Volatile private var queue: List<QueueEntry> = emptyList()
         @Volatile private var queueTitle: String? = null
@@ -725,8 +752,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
         private const val PAUSE_GRACE_MS = 60_000L
         /** A start with no state to show: the blank notification goes if none arrives by then. */
         private const val EMPTY_GRACE_MS = 5_000L
-        /** A state that did not change is republished at most that often (see [update]). */
-        private const val POSITION_REPUSH_MS = 10_000L
+        /** A state that did not change is republished once its position is that far off the system's extrapolation (see [update]). */
+        private const val POSITION_DRIFT_MS = 1_500L
 
         /** Packages allowed to browse the library (see onGetRoot). */
         private val ALLOWED_BROWSERS = setOf(
@@ -744,9 +771,11 @@ class PlaybackService : MediaBrowserServiceCompat() {
         @Volatile var controls: PlaybackControls? = null
         @Volatile var library: MediaLibrary? = null
 
+        private const val PROMOTION_RETRY_MS = 10_000L
+        @Volatile private var promotionRetryAt = 0L
+
         /** Pushes the now-playing state; starts the service when playback starts. */
         fun update(context: Context, info: NowPlayingInfo) {
-            val before = current
             current = info
             val svc = instance
             if (svc == null) {
@@ -759,10 +788,20 @@ class PlaybackService : MediaBrowserServiceCompat() {
             }
             // The player reports several times per second (position, buffering): only a real
             // change reaches the session and the notification, the system extrapolates the
-            // position in between (the known state is republished every POSITION_REPUSH_MS).
-            if (before != null && before.sameAs(info) &&
-                kotlin.math.abs(info.positionMs - before.positionMs) < POSITION_REPUSH_MS
-            ) return
+            // position in between from the state last published (its speed too): it is published
+            // again once the position drifts POSITION_DRIFT_MS off that (a stall, a seek). Compared
+            // with the last report instead, a slowly drifting position was never corrected.
+            val last = applied
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (last != null && !last.needsRepublish(info, now - appliedAt, POSITION_DRIFT_MS)) {
+                // Steady playback publishes nothing: a refused promotion is still retried now and then.
+                if (info.makesSound && !svc.foreground && now - promotionRetryAt >= PROMOTION_RETRY_MS) {
+                    promotionRetryAt = now
+                    svc.show(info)
+                    svc.ensureStarted()
+                }
+                return
+            }
             svc.apply(info)
             svc.show(info)
             // Sound with no foreground service (bound by the car only, promotion refused): start it.
@@ -785,7 +824,7 @@ class PlaybackService : MediaBrowserServiceCompat() {
 
         /** Signed out: the notification and the media session go, nothing of the account stays. */
         fun end() {
-            current = null
+            current = null; applied = null
             queue = emptyList(); queueTitle = null; activeQueueId = MediaSessionCompat.QueueItem.UNKNOWN_ID.toLong()
             instance?.let { svc ->
                 svc.applyQueue()

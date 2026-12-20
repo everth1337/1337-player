@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Asked before a playlist kept on this phone is deleted; %1$s is its name. -->
+    <string name="local_playlist_delete_confirm">Delete the playlist \"%1$s\"? The songs stay on this phone.</string>
+    <!-- The credits sheet when Spotify lists no one for the song (or could not be reached). -->
+    <string name="track_credits_empty">No credits available</string>
+</resources>

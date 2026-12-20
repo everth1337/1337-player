@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_playlist_delete_confirm">Удалить плейлист «%1$s»? Песни останутся на телефоне.</string>
+    <string name="track_credits_empty">Нет сведений об авторах</string>
+</resources>
