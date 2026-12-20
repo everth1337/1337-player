@@ -37,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.myspoti.engine.R
 import com.music.spotui.ui.components.GlyphSwap
 import com.music.spotui.ui.immersive.Immersive
@@ -71,7 +72,7 @@ fun ImmersiveButton(
             .height(ImmersiveActionButtonHeight)
             .clip(shape)
             .background(fill)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -80,10 +81,16 @@ fun ImmersiveButton(
             GlyphSwap(icon) { Icon(it, contentDescription = null, tint = content, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(8.dp))
         }
+        val style = Immersive.BodyStrong.copy(color = content, fontWeight = FontWeight.SemiBold)
         Text(
             text = text,
-            style = Immersive.BodyStrong.copy(color = content, fontWeight = FontWeight.SemiBold),
+            style = style,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            // Half-width buttons (Play / Shuffle) with a long word ("Воспроизвести") or large text:
+            // the label shrinks a little instead of being cut mid-word.
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                minFontSize = 11.sp, maxFontSize = if (style.fontSize.isSp) style.fontSize else 16.sp, stepSize = 0.5.sp),
         )
     }
 }

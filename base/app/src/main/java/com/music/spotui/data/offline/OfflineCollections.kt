@@ -156,10 +156,11 @@ object OfflineCollections {
         save()
         keepPage(page)
         // A song that failed (a source down, a network error) is tried again by the next sync; one in the
-        // queue or one no source has is not.
+        // queue or one no source has is not (after a restart too, for a few days: OfflineDownloader.recentlyUnavailable).
         val missing = songs.filter {
             !OfflineStore.isDownloaded(it.spotifyTrackId) &&
-                OfflineStore.status[it.spotifyTrackId].let { s -> s == null || s == OfflineStatus.Failed }
+                OfflineStore.status[it.spotifyTrackId].let { s -> s == null || s == OfflineStatus.Failed } &&
+                !OfflineDownloader.recentlyUnavailable(it.spotifyTrackId)
         }
         if (missing.isNotEmpty()) OfflineDownloader.enqueue(missing, com.music.spotui.data.preferences.DownloadQuality.saved(c.quality), auto = true)
         gone.filterNot { isKept(it) || isEpisodeKey(it) }.forEach { OfflineDownloader.remove(it) }

@@ -7,6 +7,7 @@
     <string name="player_sort_label">Sort: %1$s</string>
     <string name="player_sort_reverse">Reverse order</string>
     <string name="player_download_queue_title">Download queue (%1$d)</string>
+    <string name="player_download_queue_title_failed">Download queue (%1$d) · not downloaded: %2$d</string>
     <string name="track_sections">Browse tracks by</string>
     <string name="track_sections_genres">Genre</string>
     <string name="track_sections_artists">Artist</string>

@@ -201,7 +201,10 @@ fun DownloadsScreen(navController: NavController) {
             }
             if (waiting.isNotEmpty()) item(key = "downloads:queue") {
                 androidx.compose.material3.TextButton(onClick = { showQueue = !showQueue }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(stringResource(R.string.player_download_queue_title, waiting.size))
+                    // Failed or unavailable songs stay in the list: counted apart, the number matches the notification's.
+                    val notDone = waiting.size - stoppable
+                    Text(if (notDone > 0) stringResource(R.string.player_download_queue_title_failed, stoppable, notDone)
+                        else stringResource(R.string.player_download_queue_title, waiting.size))
                 }
             }
             if (tracks.isEmpty() && !com.music.spotui.extensions.Extensions.hasDownloadSource()) item(key = "source") {

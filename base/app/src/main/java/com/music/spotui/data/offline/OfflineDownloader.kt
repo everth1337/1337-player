@@ -128,6 +128,40 @@ object OfflineDownloader {
 
     fun pendingCount(): Int = synchronized(pending) { pending.size }
 
+    /**
+     * Songs no source had (trackId → when), kept on disk: a list sync at the next launch does not search
+     * them all again (minutes of network and battery each time) before [UNAVAILABLE_RETRY_MS]. A song
+     * the user asks for is tried at once.
+     */
+    private var unavailable: MutableMap<String, Long>? = null
+    private var unavailableFrom: File? = null
+
+    private fun unavailableMap(): MutableMap<String, Long> = synchronized(this) {
+        val f = OfflineStore.unavailableFile
+        unavailable?.takeIf { unavailableFrom == f } ?: LinkedHashMap<String, Long>().also { m ->
+            runCatching {
+                val o = org.json.JSONObject(f.readText())
+                o.keys().forEach { k -> m[k] = o.optLong(k) }
+            }
+            unavailable = m; unavailableFrom = f
+        }
+    }
+
+    private fun markUnavailable(id: String, now: Long?) = synchronized(this) {
+        val m = unavailableMap()
+        if (now == null) { if (m.remove(id) == null) return@synchronized } else m[id] = now
+        val cutoff = System.currentTimeMillis() - UNAVAILABLE_RETRY_MS
+        m.entries.removeAll { it.value < cutoff }
+        val o = org.json.JSONObject()
+        m.forEach { (k, v) -> o.put(k, v) }
+        runCatching { com.music.spotui.data.writeTextSafely(OfflineStore.unavailableFile, o.toString()) }
+    }
+
+    /** No source had the song lately: a list sync leaves it (see [unavailable]). */
+    fun recentlyUnavailable(id: String): Boolean = synchronized(this) {
+        unavailableMap()[id]?.let { System.currentTimeMillis() - it < UNAVAILABLE_RETRY_MS } == true
+    }
+
     /** Songs downloaded and kept since the app started (the notification's "N of M"). */
     val completed = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -392,6 +426,7 @@ object OfflineDownloader {
                     throw CancellationException("Download removed while finishing")
                 }
                 completed.incrementAndGet()
+                markUnavailable(r.trackId, null)
                 withContext(Dispatchers.Main) { requests.remove(r.trackId) }
                 // Its lyrics kept with it, for playing offline (looked up behind, one song at a time).
                 if (com.music.spotui.data.preferences.LyricsOfflinePref.on) com.music.spotui.data.api.LyricsApi.keepForOffline(
@@ -409,6 +444,7 @@ object OfflineDownloader {
                 throw e
             } catch (e: Unavailable) {
                 Log.i(TAG, "${r.title}: ${e.message}")
+                markUnavailable(r.trackId, System.currentTimeMillis())
                 OfflineStatus.Unavailable
             } catch (e: com.music.spotui.extensions.Extensions.NotAnswering) {
                 // Respect a source's cooldown without draining the rest of a large
@@ -837,6 +873,7 @@ object OfflineDownloader {
 
     /** A download of [expected] bytes into [out] needs this much room: the file, its encrypted copy, a margin. */
     private const val SPACE_FACTOR = 2.2
+    private const val UNAVAILABLE_RETRY_MS = 3L * 24 * 60 * 60 * 1000
     /** How much room must be made before a queue paused for a full storage goes on by itself. */
     private const val FREED_MIN = 50L * 1024 * 1024
 

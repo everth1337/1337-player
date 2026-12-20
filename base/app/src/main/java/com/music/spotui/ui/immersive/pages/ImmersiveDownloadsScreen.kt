@@ -215,7 +215,15 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                 }
                 if (shownWaiting.isNotEmpty()) item(key = "downloads:queue") {
                     NoticeCard(
-                        title = stringResource(R.string.player_download_queue_title, shownWaiting.size),
+                        // Failed or unavailable songs stay in the list: counted apart, the number matches the notification's.
+                        title = shownWaiting.count {
+                            val s = OfflineStore.status[it.trackId]
+                            s == OfflineStatus.Queued || s is OfflineStatus.Downloading
+                        }.let { queued ->
+                            val notDone = shownWaiting.size - queued
+                            if (notDone > 0) stringResource(R.string.player_download_queue_title_failed, queued, notDone)
+                            else stringResource(R.string.player_download_queue_title, shownWaiting.size)
+                        },
                         detail = null,
                         onClick = { showQueue = !showQueue },
                     )

@@ -7,6 +7,7 @@
     <string name="player_sort_label">Сортировка: %1$s</string>
     <string name="player_sort_reverse">Обратный порядок</string>
     <string name="player_download_queue_title">Очередь загрузок (%1$d)</string>
+    <string name="player_download_queue_title_failed">Очередь загрузок (%1$d) · не скачано: %2$d</string>
     <string name="track_sections">Разделы</string>
     <string name="track_sections_genres">Жанр</string>
     <string name="track_sections_artists">Исполнитель</string>

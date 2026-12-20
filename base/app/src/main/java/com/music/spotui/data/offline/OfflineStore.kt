@@ -215,6 +215,7 @@ object OfflineStore {
     /** Files an index read only in part (or its older copy) did not list: kept, never swept. */
     internal val recoveredDir: File get() = File(root, "recovered")
     internal val pendingFile: File get() = File(root, "pending.json")
+    internal val unavailableFile: File get() = File(root, "unavailable.json")
     /** The podcast queue: kept apart so a restart resumes episodes without touching music. */
     internal val podcastPendingFile: File get() = File(root, "podcasts-pending.json")
     val tmpDir: File get() = File(root, "tmp").apply { mkdirs() }
