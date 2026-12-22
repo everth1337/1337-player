@@ -23,5 +23,8 @@ fun LookSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (isImmersive()) ImmersiveGlassSheet(onDismissRequest, sheetState, content)
-    else ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState, containerColor = containerColor, content = content)
+    else ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState, containerColor = containerColor) {
+        SheetSystemBars()
+        content()
+    }
 }

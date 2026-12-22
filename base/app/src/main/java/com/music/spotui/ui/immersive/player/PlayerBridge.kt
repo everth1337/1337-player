@@ -168,7 +168,7 @@ fun rememberImmersivePlayer(navController: NavController): ImmersivePlayerBridge
         shuffle = shuffle,
         smart = smart,
         repeatMode = repeat,
-        liked = liked,
+        liked = outgoing?.let { SongPlayer.isLiked(it.song) } ?: liked,
         isEpisode = episode,
         explicit = np.explicit,
         adPlaying = adPlaying,
@@ -220,8 +220,7 @@ fun rememberImmersivePlayer(navController: NavController): ImmersivePlayerBridge
             },
             cycleRepeat = { SongPlayer.cycleRepeat() },
             toggleLike = {
-                val on = !vm.likeState.value
-                vm.updateLikeState(on)
+                val on = SongPlayer.toggleShownLike()
                 if (on) Toast.makeText(context, context.getString(R.string.immersive_player_added_to_liked), Toast.LENGTH_SHORT).show()
             },
             openAlbum = {

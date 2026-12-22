@@ -156,6 +156,7 @@ fun ImmersiveSheet(
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
     ) {
+        com.music.spotui.ui.components.SheetSystemBars()
         CompositionLocalProvider(
             LocalImmersiveSheetTint provides tint,
             LocalOverscrollFactory provides rememberImmersiveOverscrollFactory(),

@@ -3374,7 +3374,7 @@ object SongPlayer {
     }
 
     /** The song a real crossfade fades out, as the screens showed it when the fade began. */
-    data class FadingSong(val title: String, val artist: String, val coverUri: String, val durationMs: Long)
+    data class FadingSong(val title: String, val artist: String, val coverUri: String, val durationMs: Long, val uri: String = "", val likedAtStart: Boolean = false)
 
     private val fadingOutState = mutableStateOf<FadingSong?>(null)
     /**
@@ -3387,8 +3387,23 @@ object SongPlayer {
     fun onLocalFade(on: Boolean) {
         // The new song's state is posted: what the screens hold is still the song going out.
         fadingOutState.value = if (!on) null else boundState?.let {
-            FadingSong(it.title.value, it.singer.value, it.coverUri.value, durationMs)
+            FadingSong(it.title.value, it.singer.value, it.coverUri.value, durationMs,
+                uri = currentTrackId.takeIf(String::isNotBlank)?.let { id -> SPOTIFY_TRACK_PREFIX + id }.orEmpty(), likedAtStart = it.likeState.value)
         }
+    }
+
+    /** Whether the song going out in a crossfade is liked: the star beside its title is about it. */
+    fun isLiked(song: FadingSong): Boolean = library[song.uri] ?: song.likedAtStart
+
+    /** A tap on the star: the song whose title is shown, which is the one going out until half way through a crossfade. */
+    fun toggleShownLike(): Boolean {
+        val out = fadingOutState.value?.takeIf { LocalPlayer.fadeProgress() < 0.5f }
+        if (out == null) return (boundState?.likeState?.value != true).also(::setLiked)
+        val on = !isLiked(out)
+        if (out.uri.isBlank()) return false
+        Haptics.toggle(on)
+        setSaved(out.uri, on)
+        return on
     }
     fun release() {}
 
