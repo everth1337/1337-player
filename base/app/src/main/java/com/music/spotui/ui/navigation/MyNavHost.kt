@@ -134,6 +134,8 @@ fun MyNavHost(
             if (isImmersive()) com.music.spotui.ui.immersive.pages.ImmersiveRecapScreen(navHostController) else com.music.spotui.ui.screens.RecapScreen(navHostController)
         }
 
+        page(Routes.YearRecap.route) { com.music.spotui.ui.screens.YearRecapScreen(navHostController) }
+
         page(Routes.Friends.route) {
             if (isImmersive()) com.music.spotui.ui.immersive.pages.ImmersiveFriendsScreen(navHostController) else com.music.spotui.ui.screens.FriendActivityScreen(navHostController)
         }
@@ -398,7 +400,7 @@ private fun NavGraphBuilder.page(
 /** Pages that use a large window's whole width (grids, the tabs' own pages, the player). */
 private val FullWidthRoutes = setOf(
     Routes.Home.route, Routes.Search.route, Routes.Library.route, Routes.Player.route, Routes.Queue.route,
-    Routes.Category.route, Routes.NewReleases.route,
+    Routes.Category.route, Routes.NewReleases.route, Routes.YearRecap.route,
 )
 
 /**

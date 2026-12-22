@@ -22,17 +22,17 @@ object ListenHistory {
         val playedMs: Long,
         val source: Source,
         /** Each credited artist on its own, for the top artists; just the line's first one for older listens. */
-        val artists: List<String> = listOf(artist.substringBefore(",").trim()),
+        val artists: List<String> = listOf(ArtistNames.primary(artist)),
     )
 
     /**
-     * The artists of a song credited as [line] ("A, B") with [ids] artist ids: split only when the
-     * names and the ids agree in number, so a name with a comma in it ("Tyler, The Creator", one id)
-     * stays whole.
+     * The artists of a song credited as [line] ("A, B") with [ids] artist ids: with ids, split only
+     * when the names agree with them in number, so a name with a comma in it (one id) stays whole.
+     * Without any (a download, a phone file), split as [ArtistNames] does.
      */
     fun artistsOf(line: String, ids: List<String>): List<String> {
-        val names = line.split(", ").map { it.trim() }.filter { it.isNotEmpty() }
-        return if (ids.size > 1 && names.size == ids.size) names else listOf(line.trim()).filter { it.isNotEmpty() }
+        val names = ArtistNames.split(line)
+        return if (ids.isEmpty() || names.size == ids.size) names else listOf(line.trim()).filter { it.isNotEmpty() }
     }
 
     const val MIN_PLAYED_MS = 30_000L
@@ -41,16 +41,65 @@ object ListenHistory {
 
     fun init(context: Context) {
         file = File(context.filesDir, "listen_history.jsonl")
+        io.execute { recoverUnfinished() }
     }
 
+    /** Writes of the listen going on, in order and off the main thread. */
+    private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "listen-history").apply { isDaemon = true } }
+    private fun unfinished(): File? = file?.let { File(it.parentFile, "listen_history.current") }
+
+    /**
+     * The listen going on, kept aside: a listen is recorded when the next song starts, so the last
+     * one before the app was closed was never counted. [init] of the next run records it.
+     */
+    fun keepUnfinished(listen: Listen) {
+        if (!counts(listen)) return
+        io.execute {
+            synchronized(lock) { unfinished()?.let { f -> runCatching { com.music.spotui.data.writeTextSafely(f, toLine(listen)) } } }
+        }
+    }
+
+    /** The listen kept aside was recorded for good, or is not to be. */
+    fun dropUnfinished() = io.execute { synchronized(lock) { unfinished()?.delete() } }
+
+    internal fun recoverUnfinished() = synchronized(lock) {
+        val f = unfinished()?.takeIf { it.exists() } ?: return@synchronized
+        val listen = runCatching { parse(f.readText()) }.getOrNull()
+        f.delete()
+        listen?.let(::record)
+        Unit
+    }
+
+    /** Tests: the history file to use. */
+    internal fun open(f: File) = synchronized(lock) { file = f; loaded = null }
+
+    private fun counts(l: Listen) = l.playedMs >= MIN_PLAYED_MS && l.title.isNotBlank()
+
+    internal fun toLine(listen: Listen): String = JSONObject()
+        .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
+        .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
+        .put("artists", org.json.JSONArray(listen.artists))
+        .toString()
+
+    internal fun parse(line: String): Listen? = runCatching {
+        val o = JSONObject(line)
+        val artist = o.optString("artist")
+        val source = Source.valueOf(o.optString("src", "SPOTIFY"))
+        val saved = o.optJSONArray("artists")?.let { a -> List(a.length()) { a.getString(it) } }?.filter { it.isNotBlank() }.orEmpty()
+        val artists = when {
+            saved.isEmpty() -> listOf(ArtistNames.primary(artist))
+            // Downloads and phone files (no artist ids) used to be kept as one artist named "A, B".
+            source != Source.SPOTIFY && saved.size == 1 -> ArtistNames.split(saved[0])
+            else -> saved
+        }
+        Listen(o.getLong("at"), o.getString("key"), o.getString("title"), artist, o.optString("album"),
+            o.optString("cover"), o.getLong("ms"), source, artists)
+    }.getOrNull()
+
     fun record(listen: Listen) {
-        if (listen.playedMs < MIN_PLAYED_MS || listen.title.isBlank()) return
+        if (!counts(listen)) return
         val f = file ?: return
-        val line = JSONObject()
-            .put("at", listen.atMs).put("key", listen.key).put("title", listen.title).put("artist", listen.artist)
-            .put("album", listen.album).put("cover", listen.cover).put("ms", listen.playedMs).put("src", listen.source.name)
-            .put("artists", org.json.JSONArray(listen.artists))
-            .toString()
+        val line = toLine(listen)
         synchronized(lock) {
             f.appendText(line + "\n")
             loaded?.let { loaded = it + listen }
@@ -63,21 +112,12 @@ object ListenHistory {
     fun all(): List<Listen> = synchronized(lock) {
         loaded?.let { return it }
         val f = file?.takeIf { it.exists() } ?: return emptyList()
-        val list = f.readLines().mapNotNull { line ->
-            runCatching {
-                val o = JSONObject(line)
-                val artist = o.optString("artist")
-                val artists = o.optJSONArray("artists")?.let { a -> List(a.length()) { a.getString(it) } }?.filter { it.isNotBlank() }
-                Listen(o.getLong("at"), o.getString("key"), o.getString("title"), artist, o.optString("album"),
-                    o.optString("cover"), o.getLong("ms"), Source.valueOf(o.optString("src", "SPOTIFY")),
-                    artists?.ifEmpty { null } ?: listOf(artist.substringBefore(",").trim()))
-            }.getOrNull()
-        }
+        val list = f.readLines().mapNotNull(::parse)
         loaded = list
         list
     }
 
-    fun clear() = synchronized(lock) { loaded = null; file?.delete(); owner()?.delete() }
+    fun clear() = synchronized(lock) { loaded = null; file?.delete(); owner()?.delete(); unfinished()?.delete(); Unit }
 
     /*
      * The history belongs to the account it was heard on, as the downloads do (OfflineAccounts): on an
@@ -102,6 +142,7 @@ object ListenHistory {
         val owner = ownerKey() ?: key ?: "unclaimed-${System.currentTimeMillis()}"
         runCatching { if (f.exists()) moveInto(f, parked(owner)!!) }
         owner()?.delete()
+        unfinished()?.delete()
         loaded = null
     }
 
@@ -177,8 +218,9 @@ object ListenHistory {
         .take(10)
 
     /** Totals and top lists for listens since [sinceMs]. */
-    fun recap(sinceMs: Long): Recap {
-        val list = all().filter { it.atMs >= sinceMs }
+    fun recap(sinceMs: Long): Recap = recapOf(all().filter { it.atMs >= sinceMs })
+
+    internal fun recapOf(list: List<Listen>): Recap {
         fun rank(group: (Listen) -> String, subtitle: (Listen) -> String) = list.groupBy(group)
             .filterKeys { it.isNotBlank() }
             .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }

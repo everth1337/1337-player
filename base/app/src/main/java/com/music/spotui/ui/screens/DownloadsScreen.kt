@@ -90,6 +90,7 @@ fun DownloadsScreen(navController: NavController) {
     var order by remember { mutableStateOf(TrackOrder.load(context, TrackOrder.DOWNLOADS)) }
     var section by rememberSaveable(stateSaver = TrackSectionSaver) { mutableStateOf<TrackSection?>(null) }
     val tags by ArtistGenres.tags.collectAsState()
+    var group by rememberSaveable { mutableStateOf<String?>(null) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showLists by rememberSaveable { mutableStateOf(false) }
     var restart by rememberSaveable { mutableStateOf(false) }
@@ -104,9 +105,14 @@ fun DownloadsScreen(navController: NavController) {
             }.sortedByDescending { (_, mine) -> mine.maxOf { it.addedAt } }
         }
     }
+    val groups by remember { derivedStateOf { com.music.spotui.ui.components.downloadGroups() } }
+    // A list no longer downloaded: back to every song.
+    val inGroup by remember {
+        derivedStateOf { groups.firstOrNull { it.key == group }?.let { g -> tracks.filter { it.trackId in g.trackIds } } ?: tracks }
+    }
     val inSection by remember {
         derivedStateOf {
-            section?.let { picked -> tracks.filter { picked.matches(it.artist, it.album, tags) } } ?: tracks
+            section?.let { picked -> inGroup.filter { picked.matches(it.artist, it.album, tags) } } ?: inGroup
         }
     }
     val waiting by remember { derivedStateOf { OfflineDownloader.requests.values.filter { !OfflineStore.isDownloaded(it.trackId) } } }
@@ -184,6 +190,9 @@ fun DownloadsScreen(navController: NavController) {
                     }
                 }
             }
+            if (groups.isNotEmpty()) item(key = "downloads:groups") {
+                com.music.spotui.ui.components.DownloadGroupChips(groups, group, onSelect = { group = it; section = null; restart = true })
+            }
             if (tracks.isNotEmpty()) item(key = "downloads:sort") {
                 DownloadSortButton(order, onChange = {
                     order = it
@@ -192,7 +201,7 @@ fun DownloadsScreen(navController: NavController) {
                 }, modifier = Modifier.padding(horizontal = 16.dp))
             }
             if (tracks.isNotEmpty()) item(key = "downloads:sections") {
-                val choices = remember(tracks) { tracks.map { SectionTrack(it.artist, it.album, !it.isEpisode) } }
+                val choices = remember(inGroup) { inGroup.map { SectionTrack(it.artist, it.album, !it.isEpisode) } }
                 TrackSections(choices, tags, section, onSelect = { section = it; restart = true },
                     modifier = Modifier.padding(horizontal = 16.dp))
                 if (section != null && inSection.isEmpty()) {

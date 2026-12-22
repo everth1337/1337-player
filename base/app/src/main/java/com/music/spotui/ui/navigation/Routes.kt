@@ -35,6 +35,8 @@ sealed class Routes(
     object Episodes : Routes(0, "Episodes", "episodes")
     object NewEpisodes : Routes(0, "NewEpisodes", "newepisodes")
     object Recap : Routes(0, "Recap", "recap")
+    /** The year in review, opened from [Recap]. */
+    object YearRecap : Routes(0, "YearRecap", "yearrecap")
     object Recent : Routes(0, "Recent", "recent")
     /** The "What's New" feed behind the bell on Home. */
     object WhatsNew : Routes(0, "WhatsNew", "whatsnew")

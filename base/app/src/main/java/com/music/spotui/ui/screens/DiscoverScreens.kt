@@ -266,6 +266,7 @@ fun RecapScreen(navController: NavController) {
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
         ScreenHeader(stringResource(R.string.recap_title), navController)
+        YearRecapCard(navController, Modifier.padding(horizontal = 16.dp))
         StatsTabs(tab) { tab = it }
         if (tab == 0) SpotifyStatsTab(navController) else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
             item {

@@ -102,4 +102,11 @@ class UpdateCheckerTest {
         assertEquals("https://x/b8.apk", UpdateChecker.apkAsset(b, beta = true, abis = listOf("arm64-v8a")))
         assertEquals("", UpdateChecker.apkAsset(b, beta = false, abis = listOf("arm64-v8a")))
     }
+
+    @Test fun theDigestIsTheOneOfTheApkOffered() {
+        val release = org.json.JSONObject("""{"assets":[{"browser_download_url":"u/a","digest":"sha256:AB12"},{"browser_download_url":"u/b"}]}""")
+        org.junit.Assert.assertEquals("ab12", UpdateChecker.apkSha256(release, "u/a"))
+        org.junit.Assert.assertEquals("", UpdateChecker.apkSha256(release, "u/b"))
+        org.junit.Assert.assertEquals("", UpdateChecker.apkSha256(release, ""))
+    }
 }

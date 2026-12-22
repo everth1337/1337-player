@@ -210,6 +210,9 @@ fun ImmersiveRecapScreen(navController: NavController) {
     }
     val recap = loaded ?: ListenHistory.Recap(0, 0, emptyMap(), emptyList(), emptyList(), emptyList())
     ImmersivePage(title = stringResource(R.string.recap_title), onBack = { navController.popBackStackSafely() }) {
+        item(key = "year") {
+            com.music.spotui.ui.screens.YearRecapCard(navController, Modifier.padding(horizontal = Immersive.Gutter))
+        }
         item(key = "tabs") {
             ImmersiveSegmentedControl(
                 options = listOf(stringResource(R.string.stats_tab_spotify), stringResource(R.string.stats_tab_phone)),

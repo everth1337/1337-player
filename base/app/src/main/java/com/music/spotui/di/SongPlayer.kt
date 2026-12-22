@@ -987,17 +987,37 @@ object SongPlayer {
     private fun trackListen(key: String, song: SongsModel?, source: com.music.spotui.data.local.ListenHistory.Source, isPlaying: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (listenWasPlaying && listenTickAt > 0) listenPlayedMs += now - listenTickAt
+        val history = com.music.spotui.data.local.ListenHistory
         if (key != listenKey) {
-            listenSong?.let { s ->
-                com.music.spotui.data.local.ListenHistory.record(com.music.spotui.data.local.ListenHistory.Listen(
-                    System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, listenPlayedMs, listenSource,
-                    com.music.spotui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
-                ))
+            listenOf(listenPlayedMs)?.let(history::record)
+            history.dropUnfinished()
+            listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0; listenKeptMs = 0
+        } else {
+            // On repeat the key never changes: every full length played is a listen of its own.
+            val length = listenSong?.durationMs?.toLong() ?: 0L
+            while (length >= com.music.spotui.data.local.ListenHistory.MIN_PLAYED_MS && listenPlayedMs >= length) {
+                listenOf(length)?.let(history::record)
+                history.dropUnfinished()
+                listenPlayedMs -= length; listenKeptMs = 0
             }
-            listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0
+            // Kept aside at a pause and every half minute: the app may be closed before the next song.
+            if ((listenWasPlaying && !isPlaying && listenPlayedMs > listenKeptMs) || listenPlayedMs - listenKeptMs >= 30_000) {
+                listenOf(listenPlayedMs)?.let(history::keepUnfinished)
+                listenKeptMs = listenPlayedMs
+            }
         }
         listenTickAt = now
         listenWasPlaying = isPlaying
+    }
+
+    /** How much of the listen going on is kept aside ([com.music.spotui.data.local.ListenHistory.keepUnfinished]). */
+    private var listenKeptMs = 0L
+
+    private fun listenOf(playedMs: Long) = listenSong?.let { s ->
+        com.music.spotui.data.local.ListenHistory.Listen(
+            System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, playedMs, listenSource,
+            com.music.spotui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
+        )
     }
 
     // ── Commands ──

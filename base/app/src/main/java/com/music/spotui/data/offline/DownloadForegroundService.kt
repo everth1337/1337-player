@@ -29,8 +29,8 @@ class DownloadForegroundService : Service() {
     private var lastShown = ""
     private val update = object : Runnable {
         override fun run() {
-            val left = OfflineDownloader.pendingCount()
-            if (left == 0 || OfflineDownloader.backgroundPaused) {
+            val left = pendingCount()
+            if (left == 0) {
                 // Not "running" from here: a song queued before onDestroy must start the service again.
                 running = false
                 stopSelf()
@@ -50,7 +50,7 @@ class DownloadForegroundService : Service() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL,
             getString(R.string.player_download_channel), NotificationManager.IMPORTANCE_LOW))
         try {
-            val left = OfflineDownloader.pendingCount()
+            val left = pendingCount()
             lastShown = "$left/0"
             startForeground(ID, notification(left), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             promoted = true
@@ -69,7 +69,7 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) OfflineDownloader.stopAll()
+        if (intent?.action == STOP) { OfflineDownloader.stopAll(); PodcastDownloader.stopAll() }
         handler.removeCallbacks(update)
         if (promoted) handler.post(update) else stopSelf()
         // A killed process resumes its durable queue when the user opens the player.
@@ -140,8 +140,12 @@ class DownloadForegroundService : Service() {
         /** The service is up (created, not destroyed yet): its own loop picks up newly queued songs. */
         @Volatile private var running = false
 
+        /** Songs (none while they are paused) and episodes still to download. */
+        private fun pendingCount(): Int =
+            (if (OfflineDownloader.backgroundPaused) 0 else OfflineDownloader.pendingCount()) + PodcastDownloader.pendingCount()
+
         fun ensureStarted(context: Context) {
-            if (OfflineDownloader.backgroundPaused || OfflineDownloader.pendingCount() == 0) return
+            if (pendingCount() == 0) return
             // Already running: a second start from the background (a list sync on Wi-Fi coming back)
             // could be refused by Android, and the refusal used to pause the whole running queue.
             if (running) return

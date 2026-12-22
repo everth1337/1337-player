@@ -60,6 +60,8 @@ import com.music.spotui.di.Haptics
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.DownloadBadge
+import com.music.spotui.ui.components.DownloadGroupChips
+import com.music.spotui.ui.components.downloadGroups
 import com.music.spotui.ui.components.FastScrollbar
 import com.music.spotui.ui.immersive.sheets.ImmersiveSongOptionsSheet
 import com.music.spotui.ui.immersive.Immersive
@@ -90,14 +92,20 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
     var order by remember { mutableStateOf(TrackOrder.load(context, TrackOrder.DOWNLOADS)) }
     var section by rememberSaveable(stateSaver = TrackSectionSaver) { mutableStateOf<TrackSection?>(null) }
     val tags by ArtistGenres.tags.collectAsState()
+    var group by rememberSaveable { mutableStateOf<String?>(null) }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var restart by rememberSaveable { mutableStateOf(false) }
     val tracks by remember {
         derivedStateOf { order.downloads(OfflineStore.tracks.values.sortedBy { it.trackId }) }
     }
+    val groups by remember { derivedStateOf { downloadGroups() } }
+    // A list no longer downloaded: back to every song.
+    val inGroup by remember {
+        derivedStateOf { groups.firstOrNull { it.key == group }?.let { g -> tracks.filter { it.trackId in g.trackIds } } ?: tracks }
+    }
     val inSection by remember {
         derivedStateOf {
-            section?.let { picked -> tracks.filter { picked.matches(it.artist, it.album, tags) } } ?: tracks
+            section?.let { picked -> inGroup.filter { picked.matches(it.artist, it.album, tags) } } ?: inGroup
         }
     }
     val waiting by remember {
@@ -198,6 +206,9 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                         modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 6.dp),
                     )
                 }
+                if (groups.isNotEmpty()) item(key = "downloads:groups") {
+                    DownloadGroupChips(groups, group, onSelect = { group = it; section = null; restart = true })
+                }
                 if (tracks.isNotEmpty()) item(key = "downloads:sort") {
                     DownloadSortButton(order, onChange = {
                         order = it
@@ -206,7 +217,7 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                     }, modifier = Modifier.padding(horizontal = Immersive.Gutter))
                 }
                 if (tracks.isNotEmpty()) item(key = "downloads:sections") {
-                    val choices = remember(tracks) { tracks.map { SectionTrack(it.artist, it.album, !it.isEpisode) } }
+                    val choices = remember(inGroup) { inGroup.map { SectionTrack(it.artist, it.album, !it.isEpisode) } }
                     TrackSections(choices, tags, section, onSelect = { section = it; restart = true },
                         modifier = Modifier.padding(horizontal = Immersive.Gutter))
                     if (section != null && inSection.isEmpty()) {

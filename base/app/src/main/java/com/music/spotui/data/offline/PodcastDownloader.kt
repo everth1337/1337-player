@@ -101,6 +101,14 @@ object PodcastDownloader {
     private val discarded: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile private var started = false
 
+    fun pendingCount(): Int = synchronized(pending) { pending.size }
+
+    /** Empties the queue and stops the episode downloading (the notification's "stop"). */
+    fun stopAll() {
+        val ids = synchronized(pending) { pending.keys.toList() }
+        (ids + running.keys).distinct().forEach(::cancel)
+    }
+
     private fun start() {
         if (started) return
         synchronized(this) {
@@ -151,6 +159,8 @@ object PodcastDownloader {
             added.forEach { requests[it.trackId] = it; OfflineStore.status[it.trackId] = OfflineStatus.Queued }
         }
         start()
+        // Kept alive in the background like the songs: an episode is a long download.
+        DownloadForegroundService.ensureStarted(Graph.app)
         added.forEach { queue.trySend(it) }
     }
 
@@ -206,8 +216,8 @@ object PodcastDownloader {
     private suspend fun work(r: Request) {
         // Cancelled while it waited in the queue.
         if (synchronized(pending) { !pending.containsKey(r.trackId) }) return
-        // Data saver on mobile data: like music downloads, wait for Wi-Fi rather than spend data.
-        while (com.music.spotui.data.DataSaver.active) {
+        // Data saver on mobile data: like music downloads, wait for Wi-Fi rather than spend data. Offline: wait too.
+        while (com.music.spotui.data.DataSaver.active || !OfflineStore.isOnline(Graph.app)) {
             delay(5_000)
             if (synchronized(pending) { !pending.containsKey(r.trackId) }) return
         }
@@ -228,6 +238,7 @@ object PodcastDownloader {
                     OfflineStore.remove(r.trackId)
                     throw CancellationException("Download removed while finishing")
                 }
+                OfflineDownloader.completed.incrementAndGet()
                 withContext(Dispatchers.Main) { requests.remove(r.trackId) }
                 null
             } catch (e: CancellationException) {
@@ -238,6 +249,12 @@ object PodcastDownloader {
                 OfflineStatus.Unavailable
             } catch (t: Throwable) {
                 Log.w(TAG, "${r.title} failed", t)
+                // The network went away: it waits its turn again instead of failing.
+                if (!OfflineStore.isOnline(Graph.app) && synchronized(pending) { pending.containsKey(r.trackId) }) {
+                    setStatus(r.trackId, OfflineStatus.Queued)
+                    queue.trySend(r)
+                    return@launch
+                }
                 toast(if (OfflineDownloader.isStorageFull(t)) app.myspoti.engine.R.string.podcast_download_storage_full
                     else app.myspoti.engine.R.string.podcast_download_failed)
                 OfflineStatus.Failed

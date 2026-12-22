@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="year_recap_title">Your %1$s in music</string>
+    <string name="year_recap_card">Top artists, songs, months and habits</string>
+    <string name="year_recap_minutes">minutes of listening</string>
+    <string name="year_recap_counts">Plays: %1$s\nDifferent songs: %2$s\nDifferent artists: %3$s</string>
+    <string name="year_recap_since">Counted from %1$s, the first play on this phone this year</string>
+    <string name="year_recap_months">Your year by month</string>
+    <string name="year_recap_best_month">your biggest month: %1$s min</string>
+    <string name="year_recap_best_day">Your record day was %1$s: %2$s min</string>
+    <string name="year_recap_habits">How you listened</string>
+    <string name="year_recap_morning">Morning</string>
+    <string name="year_recap_morning_detail">Most of your music plays between 5 AM and noon</string>
+    <string name="year_recap_day">Daytime</string>
+    <string name="year_recap_day_detail">Most of your music plays between noon and 6 PM</string>
+    <string name="year_recap_evening">Evening</string>
+    <string name="year_recap_evening_detail">Most of your music plays between 6 PM and 11 PM</string>
+    <string name="year_recap_night">Night</string>
+    <string name="year_recap_night_detail">Most of your music plays between 11 PM and 5 AM</string>
+    <string name="year_recap_streak">with music in a row, your best streak</string>
+    <string name="year_recap_active">with music this year</string>
+    <string name="year_recap_album">Album of the year: %1$s, %2$s</string>
+    <string name="year_recap_share">Share</string>
+    <string name="year_recap_private">Counted on this phone only. Nothing is sent anywhere unless you share the card.</string>
+    <plurals name="year_recap_days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+</resources>

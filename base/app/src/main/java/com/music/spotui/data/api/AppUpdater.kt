@@ -104,6 +104,7 @@ object AppUpdater {
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
             val total = r.body.contentLength()
             if (total > MAX_APK_BYTES) throw java.io.IOException("the download is too big ($total bytes)")
+            val sha = java.security.MessageDigest.getInstance("SHA-256")
             var done = 0L
             var shown = -1
             r.body.byteStream().use { input ->
@@ -113,6 +114,7 @@ object AppUpdater {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        sha.update(buf, 0, n)
                         done += n
                         if (done > MAX_APK_BYTES) throw java.io.IOException("the download is too big (over $MAX_APK_BYTES bytes)")
                         if (total > 0) {
@@ -123,6 +125,9 @@ object AppUpdater {
                 }
             }
             if (total > 0 && done != total) throw java.io.IOException("download cut at $done / $total bytes")
+            // The file GitHub published, byte for byte (Android checks the signature after that).
+            val got = sha.digest().joinToString("") { "%02x".format(it) }
+            if (release.sha256.isNotBlank() && got != release.sha256) throw java.io.IOException("the downloaded file does not match the release (SHA-256)")
         }
     }
 

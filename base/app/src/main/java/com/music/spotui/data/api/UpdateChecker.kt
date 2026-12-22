@@ -17,7 +17,9 @@ import java.util.concurrent.TimeUnit
  */
 object UpdateChecker {
     /** [apkUrl]: the release's signed APK; blank when the release has none (then its page opens). */
-    data class Release(val version: String, val pageUrl: String, val notes: String = "", val apkUrl: String = "")
+    data class Release(val version: String, val pageUrl: String, val notes: String = "", val apkUrl: String = "",
+        /** The APK's SHA-256 as GitHub gives it (lowercase hex), blank when it does not. */
+        val sha256: String = "")
 
     /** Launch / resume check: not more often than this (releases can come several a day). */
     const val INTERVAL_MS = 3_600_000L
@@ -91,6 +93,7 @@ object UpdateChecker {
             is Fetch.Ok -> e.putLong("checked_at", now).putLong("tried_at", 0L)
                 .putString("version", result.release?.version).putString("url", result.release?.pageUrl)
                 .putString("notes", result.release?.notes).putString("apk", result.release?.apkUrl)
+                .putString("sha256", result.release?.sha256)
         }
         e.apply()
     }
@@ -109,7 +112,7 @@ object UpdateChecker {
             // Betas and releases are two apps (different package names, one cannot update the
             // other): each one is offered its own channel only.
             Fetch.Ok(list.filter { !it.optBoolean("draft") && (!isBeta || it.optBoolean("prerelease")) }
-                .map { Release(it.getString("tag_name").removePrefix("v"), it.getString("html_url"), cleanNotes(it.optString("body")), apkAsset(it)) }
+                .map { Release(it.getString("tag_name").removePrefix("v"), it.getString("html_url"), cleanNotes(it.optString("body")), apkAsset(it), apkSha256(it, apkAsset(it))) }
                 .reduceOrNull { best, next -> if (isNewer(next.version, best.version)) next else best })
         }
     } catch (e: Exception) { Fetch.Err(false) }
@@ -123,7 +126,7 @@ object UpdateChecker {
         val version = prefs.getString("version", null) ?: return null
         val url = prefs.getString("url", null) ?: return null
         if (!manual && prefs.getString("dismissed", null) == version) return null
-        return Release(version, url, prefs.getString("notes", null).orEmpty(), prefs.getString("apk", null).orEmpty()).takeIf { isNewer(version, BuildConfig.VERSION_NAME) }
+        return Release(version, url, prefs.getString("notes", null).orEmpty(), prefs.getString("apk", null).orEmpty(), prefs.getString("sha256", null).orEmpty()).takeIf { isNewer(version, BuildConfig.VERSION_NAME) }
     }
 
     /** The ABIs a release carries one APK for, and their names in it (as app/build.gradle.kts `collectApks`). */
@@ -150,6 +153,14 @@ object UpdateChecker {
         val want = ours.map { "$player-$it.apk" } + ours.map { "$named-${RELEASE_ABIS.getValue(it)}.apk" } + ours.map { "$channel-$it.apk" } +
             listOf("$channel.apk", "myspoti-$version.apk")
         return want.firstNotNullOfOrNull { byName[it] }?.optString("browser_download_url").orEmpty()
+    }
+
+    /** The SHA-256 GitHub computed for the asset downloaded from [url], blank when it gives none. */
+    internal fun apkSha256(release: JSONObject, url: String): String {
+        val assets = release.optJSONArray("assets") ?: return ""
+        val digest = (0 until assets.length()).map { assets.getJSONObject(it) }
+            .firstOrNull { url.isNotBlank() && it.optString("browser_download_url") == url }?.optString("digest").orEmpty()
+        return digest.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase().orEmpty()
     }
 
     /** This phone's ABIs, most preferred first. */

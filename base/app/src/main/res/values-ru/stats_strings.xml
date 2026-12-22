@@ -2,9 +2,9 @@
 <resources>
     <string name="stats_tab_spotify">В Spotify</string>
     <string name="stats_tab_phone">На этом телефоне</string>
-    <string name="stats_range_short">Последние 4 недели</string>
-    <string name="stats_range_medium">Последние 6 месяцев</string>
-    <string name="stats_range_long">Последний год</string>
+    <string name="stats_range_short">4 недели</string>
+    <string name="stats_range_medium">6 месяцев</string>
+    <string name="stats_range_long">Год</string>
     <string name="stats_artists_ranked">Исполнителей в вашей истории: %1$d</string>
     <string name="stats_empty">У Spotify пока нет топа исполнителей и треков за этот период. Продолжайте слушать и загляните позже.</string>
     <string name="stats_failed">Spotify не прислал вашу статистику.</string>

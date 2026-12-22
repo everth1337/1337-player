@@ -53,7 +53,7 @@ internal fun TrackSection.matches(artist: String, album: String, tags: Map<Strin
 
 private fun sectionNames(kind: SectionKind, artist: String, album: String, tags: Map<String, List<String>>) = when (kind) {
     SectionKind.GENRE -> tags[ArtistGenres.key(ArtistGenres.primary(artist))].orEmpty().ifEmpty { listOf("") }
-    SectionKind.ARTIST -> artist.split(", ").map { it.trim() }.distinct()
+    SectionKind.ARTIST -> com.music.spotui.data.local.ArtistNames.split(artist).ifEmpty { listOf("") }
     SectionKind.ALBUM -> listOf(album.trim())
 }
 

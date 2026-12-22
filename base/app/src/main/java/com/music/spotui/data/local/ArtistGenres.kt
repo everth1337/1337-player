@@ -47,7 +47,7 @@ internal object ArtistGenres {
 
     private val SPACES = Regex("\\s+")
 
-    fun primary(credit: String) = credit.substringBefore(", ").trim()
+    fun primary(credit: String) = ArtistNames.primary(credit)
     /** Case, typographic apostrophes and repeated spaces do not make another artist. */
     fun key(name: String) = name.trim().lowercase(Locale.ROOT)
         .replace('\u2019', '\'').replace('\u2018', '\'').replace('\u02BC', '\'').replace(SPACES, " ")

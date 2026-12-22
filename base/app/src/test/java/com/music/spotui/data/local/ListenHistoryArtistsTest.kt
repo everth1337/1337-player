@@ -8,7 +8,9 @@ class ListenHistoryArtistsTest {
     fun splitsOnlyWhenNamesAndIdsAgree() {
         assertEquals(listOf("A", "B"), ListenHistory.artistsOf("A, B", listOf("1", "2")))
         assertEquals(listOf("Tyler, The Creator"), ListenHistory.artistsOf("Tyler, The Creator", listOf("1")))
-        assertEquals(listOf("A, B"), ListenHistory.artistsOf("A, B", emptyList()))
+        // Names and ids that disagree: the line stays whole. No ids at all (a download): split.
+        assertEquals(listOf("A, B, C"), ListenHistory.artistsOf("A, B, C", listOf("1", "2")))
+        assertEquals(listOf("A", "B"), ListenHistory.artistsOf("A, B", emptyList()))
     }
 
     @Test

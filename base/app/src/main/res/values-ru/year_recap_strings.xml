@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="year_recap_title">Итоги %1$s года</string>
+    <string name="year_recap_card">Исполнители, треки, месяцы и привычки</string>
+    <string name="year_recap_minutes">минут музыки</string>
+    <string name="year_recap_counts">Прослушиваний: %1$s\nРазных треков: %2$s\nРазных исполнителей: %3$s</string>
+    <string name="year_recap_since">Считаем с %1$s: это первое прослушивание года на этом телефоне</string>
+    <string name="year_recap_months">Ваш год по месяцам</string>
+    <string name="year_recap_best_month">самый музыкальный месяц: %1$s мин</string>
+    <string name="year_recap_best_day">Рекордный день: %1$s, %2$s мин</string>
+    <string name="year_recap_habits">Как вы слушали</string>
+    <string name="year_recap_morning">Утро</string>
+    <string name="year_recap_morning_detail">Чаще всего музыка играет с 5 до 12 часов</string>
+    <string name="year_recap_day">День</string>
+    <string name="year_recap_day_detail">Чаще всего музыка играет с 12 до 18 часов</string>
+    <string name="year_recap_evening">Вечер</string>
+    <string name="year_recap_evening_detail">Чаще всего музыка играет с 18 до 23 часов</string>
+    <string name="year_recap_night">Ночь</string>
+    <string name="year_recap_night_detail">Чаще всего музыка играет с 23 до 5 часов</string>
+    <string name="year_recap_streak">подряд с музыкой, ваш рекорд</string>
+    <string name="year_recap_active">с музыкой за год</string>
+    <string name="year_recap_album">Альбом года: %1$s, %2$s</string>
+    <string name="year_recap_share">Поделиться</string>
+    <string name="year_recap_private">Считается только на этом телефоне. Ничего никуда не отправляется, пока вы сами не поделитесь картинкой.</string>
+    <plurals name="year_recap_days">
+        <item quantity="one">%1$d день</item>
+        <item quantity="few">%1$d дня</item>
+        <item quantity="many">%1$d дней</item>
+        <item quantity="other">%1$d дня</item>
+    </plurals>
+</resources>

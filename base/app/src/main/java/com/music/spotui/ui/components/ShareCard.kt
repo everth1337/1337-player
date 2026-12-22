@@ -30,11 +30,19 @@ object ShareCard {
     private const val H = 1920
 
     /** Renders and shares the card; does nothing if the image cannot be produced. */
-    suspend fun share(context: Context, title: String, artist: String, coverUri: String, chooserTitle: String) {
+    suspend fun share(context: Context, title: String, artist: String, coverUri: String, chooserTitle: String) =
+        send(context, chooserTitle) { render(title, artist, loadCover(context, coverUri)) }
+
+    /** The year in review as a card: the minutes and two short lists (a title and its names each). */
+    suspend fun shareYear(
+        context: Context, title: String, minutes: String, minutesLabel: String,
+        artists: Pair<String, List<String>>, tracks: Pair<String, List<String>>, coverUri: String, chooserTitle: String,
+    ) = send(context, chooserTitle) { renderYear(title, minutes, minutesLabel, listOf(artists, tracks), loadCover(context, coverUri)) }
+
+    private suspend fun send(context: Context, chooserTitle: String, draw: () -> Bitmap) {
         val file = withContext(Dispatchers.IO) {
             runCatching {
-                val cover = loadCover(context, coverUri)
-                val card = render(title, artist, cover)
+                val card = draw()
                 val dir = File(context.cacheDir, "shared").apply { mkdirs() }
                 dir.listFiles()?.forEach { it.delete() }
                 File(dir, "myspoti_card.png").also { f ->
@@ -62,21 +70,36 @@ object ShareCard {
         return if (bmp.config == Bitmap.Config.HARDWARE) bmp.copy(Bitmap.Config.ARGB_8888, false) else bmp
     }
 
+    private fun renderYear(title: String, minutes: String, minutesLabel: String, lists: List<Pair<String, List<String>>>, cover: Bitmap?): Bitmap {
+        val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        background(c, cover, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        var y = 260f
+        fun line(text: String, size: Float, bold: Boolean, alpha: Int = 255, gap: Float = 1.35f) {
+            val p = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(alpha, 255, 255, 255); textSize = size
+                typeface = Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            }
+            c.drawText(TextUtils.ellipsize(text, p, W - 180f, TextUtils.TruncateAt.END).toString(), 90f, y, p)
+            y += size * gap
+        }
+        line(title, 72f, bold = true, gap = 2.4f)
+        line(minutes, 150f, bold = true, gap = 0.5f)
+        line(minutesLabel, 44f, bold = false, alpha = 200, gap = 2.6f)
+        lists.forEach { (name, rows) ->
+            line(name, 42f, bold = false, alpha = 200, gap = 1.6f)
+            rows.take(5).forEachIndexed { i, r -> line("${i + 1}. $r", 50f, bold = true, gap = 1.4f) }
+            y += 50f
+        }
+        wordmark(c)
+        return out
+    }
+
     private fun render(title: String, artist: String, cover: Bitmap?): Bitmap {
         val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-        // Background: the cover shrunk to a few pixels and stretched back is a cheap blur.
-        c.drawColor(Color.rgb(18, 18, 18))
-        if (cover != null) {
-            val tiny = Bitmap.createScaledBitmap(cover, 16, 16, true)
-            c.drawBitmap(tiny, null, RectF(-200f, -200f, W + 200f, H + 200f), paint)
-        }
-        paint.shader = LinearGradient(0f, 0f, 0f, H.toFloat(),
-            intArrayOf(Color.argb(120, 0, 0, 0), Color.argb(170, 0, 0, 0), Color.argb(230, 0, 0, 0)), null, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), paint)
-        paint.shader = null
+        background(c, cover, paint)
 
         // Cover: large, centred, rounded.
         val side = 840f
@@ -108,12 +131,28 @@ object ShareCard {
             .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).build()
         c.save(); c.translate(80f, top + side + 80f + titleLayout.height + 24f); artistLayout.draw(c); c.restore()
 
-        // Wordmark.
+        wordmark(c)
+        return out
+    }
+
+    /** The cover shrunk to a few pixels and stretched back (a cheap blur), darkened. */
+    private fun background(c: Canvas, cover: Bitmap?, paint: Paint) {
+        c.drawColor(Color.rgb(18, 18, 18))
+        if (cover != null) {
+            val tiny = Bitmap.createScaledBitmap(cover, 16, 16, true)
+            c.drawBitmap(tiny, null, RectF(-200f, -200f, W + 200f, H + 200f), paint)
+        }
+        paint.shader = LinearGradient(0f, 0f, 0f, H.toFloat(),
+            intArrayOf(Color.argb(120, 0, 0, 0), Color.argb(170, 0, 0, 0), Color.argb(230, 0, 0, 0)), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, W.toFloat(), H.toFloat(), paint)
+        paint.shader = null
+    }
+
+    private fun wordmark(c: Canvas) {
         val mark = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(170, 255, 255, 255); textSize = 40f; textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); letterSpacing = 0.12f
         }
         c.drawText("1337 Player", W / 2f, H - 150f, mark)
-        return out
     }
 }
