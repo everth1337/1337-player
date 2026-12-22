@@ -28,18 +28,22 @@ import com.music.spotui.ui.theme.tone
 internal fun downloadGroups(): List<DownloadGroups.Group> =
     DownloadGroups.of(OfflineStore.tracks.values, OfflineCollections.collections.values, LocalPlaylists.playlists.values)
 
+/** A filter pill of the screens shared by both looks. */
+@Composable
+internal fun LookChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (isImmersive()) com.music.spotui.ui.immersive.screens.ImmersiveChip(label, selected = selected, onClick = onClick)
+    else FilterChip(selected = selected, onClick = onClick,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp)) },
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AppAccent, selectedLabelColor = Color.Black,
+            labelColor = AppText, containerColor = tone(0xFF2A2A2A)))
+}
+
 /** The downloads by library: every song, Liked Songs, each playlist and album, podcasts, single songs. */
 @Composable
 internal fun DownloadGroupChips(groups: List<DownloadGroups.Group>, selected: String?, onSelect: (String?) -> Unit, modifier: Modifier = Modifier) {
     val immersive = isImmersive()
     val picked = groups.firstOrNull { it.key == selected }?.key
-    @Composable fun chip(label: String, key: String?) {
-        if (immersive) com.music.spotui.ui.immersive.screens.ImmersiveChip(label, selected = key == picked) { onSelect(key) }
-        else FilterChip(selected = key == picked, onClick = { onSelect(key) },
-            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp)) },
-            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AppAccent, selectedLabelColor = Color.Black,
-                labelColor = AppText, containerColor = tone(0xFF2A2A2A)))
-    }
+    @Composable fun chip(label: String, key: String?) = LookChip(label, selected = key == picked) { onSelect(key) }
     LazyRow(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = if (immersive) com.music.spotui.ui.immersive.Immersive.Gutter else 16.dp, vertical = 6.dp),

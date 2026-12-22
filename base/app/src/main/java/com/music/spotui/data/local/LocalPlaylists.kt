@@ -116,7 +116,8 @@ object LocalPlaylists {
         .put("artist", i.artist).put("album", i.album).put("duration", i.durationMs).put("art", i.artUri)
 
     private fun itemOf(o: JSONObject) = LocalItem(o.getString("key"), o.getString("uri"), o.optString("title"),
-        o.optString("artist"), o.optString("album"), o.optLong("duration"), o.optString("art"))
+        o.optString("artist"), o.optString("album"), o.optLong("duration"),
+        LocalCovers.current(o.getString("uri"), o.optString("art")))
 
     private fun items(a: JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { runCatching { itemOf(a!!.getJSONObject(it)) }.getOrNull() }
 

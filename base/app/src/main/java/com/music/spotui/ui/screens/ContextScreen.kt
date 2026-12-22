@@ -1140,8 +1140,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         }
         if (p.type == "liked" && all.isNotEmpty()) item(key = "track-sections") {
             val choices = remember(all) { all.map { SectionTrack(it.singer, it.album) } }
-            TrackSections(choices, tags, section, onSelect = { section = it; restartLiked = true },
-                modifier = Modifier.padding(horizontal = 16.dp))
+            TrackSections(choices, tags, section, onSelect = { section = it; restartLiked = true })
             if (section != null && rows.isEmpty() && find.isBlank()) {
                 Text(stringResource(R.string.track_sections_empty), modifier = Modifier.padding(horizontal = 16.dp))
             }

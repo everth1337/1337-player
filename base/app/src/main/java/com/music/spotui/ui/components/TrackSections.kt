@@ -3,6 +3,8 @@ package com.music.spotui.ui.components
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -28,6 +31,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.myspoti.engine.R
 import com.music.spotui.data.local.ArtistGenres
+import com.music.spotui.ui.immersive.Immersive
+import com.music.spotui.ui.navigation.isImmersive
 import java.text.Collator
 
 internal enum class SectionKind(val label: Int) {
@@ -79,12 +84,18 @@ internal fun TrackSections(
             SectionKind.ALBUM -> R.string.track_sections_no_album
         })
     }
-    TextButton(onClick = {
-        kind = selected?.kind ?: SectionKind.GENRE
-        query = ""
-        open = true
-    }, modifier = modifier) {
-        Text(selected?.let { sectionLabel(it.kind, it.name) } ?: stringResource(R.string.track_sections))
+    // One pill per way to filter, right on the page: a tap picks from its list, a tap on the pill in use clears it.
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            .padding(horizontal = if (isImmersive()) Immersive.Gutter else 16.dp, vertical = 6.dp),
+    ) {
+        SectionKind.entries.forEach { option ->
+            val used = selected?.takeIf { it.kind == option }
+            LookChip(if (used != null) sectionLabel(option, used.name) + "  ✕" else stringResource(option.label) + "  ▾", selected = used != null) {
+                if (used != null) onSelect(null) else { kind = option; query = ""; open = true }
+            }
+        }
     }
     if (!open) return
 
@@ -97,17 +108,9 @@ internal fun TrackSections(
     val filtered = remember(counts, query) { counts.filter { query.isBlank() || matchesFind(query, it.first) } }
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text(stringResource(R.string.track_sections)) },
+        title = { Text(stringResource(kind.label)) },
         text = {
             Column {
-                Row {
-                    SectionKind.entries.forEach { option ->
-                        TextButton(
-                            onClick = { kind = option; query = "" },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (option == kind) "✓ " + stringResource(option.label) else stringResource(option.label)) }
-                    }
-                }
                 if (kind == SectionKind.GENRE) {
                     Text(stringResource(R.string.track_sections_genres_help))
                     val current = progress
@@ -133,7 +136,7 @@ internal fun TrackSections(
                     label = { Text(stringResource(R.string.track_sections_find)) },
                     singleLine = true,
                 )
-                LazyColumn(Modifier.heightIn(max = 215.dp)) {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(filtered, key = { it.first }) { (name, count) ->
                         Text(
                             text = stringResource(R.string.track_sections_count, sectionLabel(kind, name), count),

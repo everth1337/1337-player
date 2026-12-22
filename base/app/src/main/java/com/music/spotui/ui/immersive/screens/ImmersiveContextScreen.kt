@@ -542,8 +542,7 @@ private fun ImmersiveContextContent(navController: NavController, vm: ContextVie
             }
             if (p.type == "liked" && all.isNotEmpty()) item(key = "track-sections") {
                 val choices = remember(all) { all.map { SectionTrack(it.singer, it.album) } }
-                TrackSections(choices, tags, section, onSelect = { section = it; restartLiked = true },
-                    modifier = Modifier.padding(horizontal = Immersive.Gutter))
+                TrackSections(choices, tags, section, onSelect = { section = it; restartLiked = true })
                 if (section != null && rows.isEmpty() && find.isBlank()) {
                     Text(stringResource(R.string.track_sections_empty), modifier = Modifier.padding(horizontal = Immersive.Gutter))
                 }

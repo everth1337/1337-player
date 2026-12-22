@@ -218,8 +218,7 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                 }
                 if (tracks.isNotEmpty()) item(key = "downloads:sections") {
                     val choices = remember(inGroup) { inGroup.map { SectionTrack(it.artist, it.album, !it.isEpisode) } }
-                    TrackSections(choices, tags, section, onSelect = { section = it; restart = true },
-                        modifier = Modifier.padding(horizontal = Immersive.Gutter))
+                    TrackSections(choices, tags, section, onSelect = { section = it; restart = true })
                     if (section != null && inSection.isEmpty()) {
                         Text(stringResource(R.string.track_sections_empty), modifier = Modifier.padding(horizontal = Immersive.Gutter))
                     }

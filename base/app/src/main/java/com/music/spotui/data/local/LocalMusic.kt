@@ -35,6 +35,21 @@ data class LocalTrack(
     val speech: Boolean = false,
 )
 
+/**
+ * The cover of a phone file is the one inside that file. The cover of its MediaStore "album" is
+ * not: files with no album tag all get their folder as the album, and a whole folder of
+ * downloads showed one picture.
+ */
+internal object LocalCovers {
+    /** Appended to a MediaStore audio uri: the picture of that very file. */
+    const val OF_FILE = "albumart"
+    private const val FILES = "/audio/media/"
+
+    /** The cover saved with [uri] in an older list, moved from the album's to the file's own. */
+    fun current(uri: String, art: String): String =
+        if (uri.startsWith("content://media/") && FILES in uri && art.startsWith("content://media/") && "/audio/albumart/" in art) "$uri/$OF_FILE" else art
+}
+
 /** The device's music files, read through MediaStore (no file access beyond audio). */
 object LocalMusic {
     /** Audio read permission for this Android version. */
@@ -67,7 +82,7 @@ object LocalMusic {
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val projection = arrayOf(
             MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.TRACK,
             MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.IS_AUDIOBOOK,
         )
@@ -91,7 +106,6 @@ object LocalMusic {
             val iArtist = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val iAlbum = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val iAlbumId = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val iPath = c.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
             val iTrack = c.getColumnIndex(MediaStore.Audio.Media.TRACK)
             val iPodcast = c.getColumnIndex(MediaStore.Audio.Media.IS_PODCAST)
@@ -106,7 +120,7 @@ object LocalMusic {
                     artist = artist,
                     album = c.getString(iAlbum).orEmpty(),
                     durationMs = c.getLong(iDur),
-                    artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), c.getLong(iAlbumId)),
+                    artUri = Uri.withAppendedPath(ContentUris.withAppendedId(collection, id), LocalCovers.OF_FILE),
                     folder = if (iPath >= 0) c.getString(iPath).orEmpty() else "",
                     trackNo = if (iTrack >= 0 && !c.isNull(iTrack)) c.getInt(iTrack).coerceAtLeast(0) else 0,
                     speech = (iPodcast >= 0 && c.getInt(iPodcast) != 0) || (iBook >= 0 && c.getInt(iBook) != 0),
