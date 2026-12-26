@@ -724,6 +724,7 @@ private fun StoragePage(back: () -> Unit) {
     val size = android.text.format.Formatter.formatShortFileSize(ctx, com.music.spotui.data.offline.OfflineStore.totalBytes())
     val opened = storage.mediaCacheMbOpen
     val labels = storage.MEDIA_CACHE_CHOICES.associateWith { com.music.spotui.ui.screens.cacheSizeLabel(it) }
+    val backup = com.music.spotui.ui.components.rememberBackupActions()
     ImmersivePage(title = stringResource(R.string.settings_section_storage), onBack = back) {
         immersiveGroup("media", headerRes = R.string.settings_storage_media_cache,
             footerRes = if (opened != null && opened != storage.mediaCacheMb) R.string.settings_storage_media_cache_restart else R.string.settings_storage_media_cache_detail) {
@@ -747,6 +748,16 @@ private fun StoragePage(back: () -> Unit) {
                         }
                     },
                 )
+            }
+        }
+        immersiveGroup("backup", headerRes = R.string.backup_title) {
+            row {
+                ImmersiveGroupRow(stringResource(R.string.backup_save_title), detail = stringResource(R.string.backup_save_detail),
+                    enabled = !backup.busy, onClick = backup.save)
+            }
+            row {
+                ImmersiveGroupRow(stringResource(R.string.backup_restore_title), detail = stringResource(R.string.backup_restore_detail),
+                    enabled = !backup.busy, onClick = backup.restore)
             }
         }
         if (com.music.spotui.data.offline.OfflineStore.tracks.isNotEmpty()) immersiveGroup("remove") {
@@ -1080,6 +1091,7 @@ private fun AppPage(navController: NavController, back: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val check = com.music.spotui.data.api.rememberUpdateCheckState(ctx)
+    val crashes = com.music.spotui.ui.components.rememberCrashJournalRow()
     ImmersivePage(title = stringResource(R.string.settings_section_app), onBack = back) {
         immersiveGroup("updates") {
             row {
@@ -1128,6 +1140,7 @@ private fun AppPage(navController: NavController, back: () -> Unit) {
                     },
                 )
             }
+            row { ImmersiveGroupRow(stringResource(R.string.crash_journal_title), detail = crashes.detail, onClick = crashes.open) }
         }
     }
 }

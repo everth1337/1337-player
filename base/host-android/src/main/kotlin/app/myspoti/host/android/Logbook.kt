@@ -100,6 +100,14 @@ object Logbook {
         return file
     }
 
+    /** The [CrashJournal] in full, masked, as a file to share (like [export]). */
+    fun exportCrashes(context: Context): File {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        val file = File(dir, "crashes-${fileStamp.format(Date())}.txt")
+        file.writeText(CrashJournal.render(CrashJournal.list(CrashJournal.folder(context)), 400, 400, app.myspoti.spotify.report.DiagnosticDigest::mask))
+        return file
+    }
+
     /**
      * What the device's Widevine is (security level, HDCP, version): a 403 on the audio licence
      * (seen on a new sign-in, Android 11) or a silent stream cannot be told from the log alone.
@@ -235,6 +243,12 @@ object Logbook {
                 appendLine()
                 appendLine("--- 402 lines (last $RELEVANT_LINES) ---")
                 relevant.forEach { appendLine(app.myspoti.spotify.report.DiagnosticDigest.mask(it).take(400)) }
+            }
+            val crashes = runCatching { CrashJournal.list(CrashJournal.folder(context)) }.getOrDefault(emptyList())
+            if (crashes.isNotEmpty()) {
+                appendLine()
+                appendLine("--- last crashes ---")
+                append(CrashJournal.render(crashes, 45, 12, app.myspoti.spotify.report.DiagnosticDigest::mask))
             }
             appendLine()
             appendLine("--- log ---")

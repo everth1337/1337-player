@@ -75,6 +75,7 @@ object InviteLinks {
             // Not an invitation: the item the short link leads to is played, as a direct link is.
             val m = Regex("""spotify\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode)/([A-Za-z0-9]{22})""").find(target) ?: return@launch
             runCatching {
+                MyspotiRuntime.needPage("an invite link")
                 MyspotiRuntime.api.ready.first { it }
                 MyspotiRuntime.api.player.play("spotify:${m.groupValues[1]}:${m.groupValues[2]}")
             }

@@ -72,6 +72,7 @@ object MyspotiRuntime {
         // Downloads and extension audio play outside the page and never ask this.
         spotify.player.recoveryHeld = { host.licenseLimited() || host.loginRequired.value || !host.online.value }
         spotify.player.playbackHeld = { host.licenseLimited() }
+        host.onSleep = { spotify.player.park() }
         // Spotify limiting this client: stop asking (a paused player requests no licence).
         scope.launch {
             host.licenseLimitedUntil.collect { until ->
@@ -89,7 +90,11 @@ object MyspotiRuntime {
             var notReadySince = 0L
             var notReadyWait = 60_000L
             while (true) {
-                kotlinx.coroutines.delay(10_000)
+                // Out of sight with nothing playing, once a minute is plenty; coming back or a page
+                // that wakes up is looked at at once ([lookNow]).
+                kotlinx.coroutines.withTimeoutOrNull(if (quiet()) QUIET_LOOK_MS else 10_000L) { looks.receive() }
+                // Asleep, there is no page to look at.
+                if (host.asleep) { notReadySince = 0L; continue }
                 val clock = android.os.SystemClock.elapsedRealtime()
                 val waiting = !spotify.ready.value && !host.loginRequired.value && !host.licenseLimited() &&
                     host.online.value && host.url.value.startsWith(WebPlayerHost.PLAYER_URL)
@@ -197,6 +202,33 @@ object MyspotiRuntime {
 
     /** Data saver: frees the page; [resume] loads it again. */
     fun suspendPlayer() = host.unload()
+
+    /** The page asleep, awake: [needPage] wakes it for whoever is about to wait for it. */
+    fun needPage(why: String) {
+        if (!isStarted) return
+        pageNeededAt = android.os.SystemClock.elapsedRealtime()
+        if (host.asleep && wakeAllowed()) host.wake(why)
+    }
+
+    /** When something last asked for the page ([needPage]): it is not put to sleep right after. */
+    @Volatile var pageNeededAt = 0L
+        private set
+
+    /** False while the page must stay off (data saver on mobile data). */
+    @Volatile var wakeAllowed: () -> Boolean = { true }
+
+    /** [api.ready], waited for up to [timeoutMs], the page woken up first when it sleeps. */
+    suspend fun awaitPage(timeoutMs: Long, why: String): Boolean {
+        needPage(why)
+        return api.ready.value || kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { api.ready.first { it } } != null
+    }
+
+    /** The app is out of sight and plays nothing: the page is looked at less often. */
+    @Volatile var quiet: () -> Boolean = { false }
+    private val looks = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    fun lookNow() { looks.trySend(Unit) }
+    private const val QUIET_LOOK_MS = 60_000L
+
     fun resume() = host.load()
 
     /**

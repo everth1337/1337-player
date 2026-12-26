@@ -1050,6 +1050,7 @@ object Extensions {
         val known = isrcs[track.id] ?: savedIsrc(track.id)?.also { isrcs[track.id] = it } ?: runCatching {
             kotlinx.coroutines.withTimeout(ISRC_WAIT_MS) {
                 val api = app.myspoti.host.android.MyspotiRuntime.api
+                app.myspoti.host.android.MyspotiRuntime.needPage("a song to look up")
                 api.ready.first { it }
                 api.catalog.isrc("spotify:track:${track.id}")
             }
@@ -1316,7 +1317,8 @@ object Extensions {
             var listening = false
             while (true) {
                 // Once a second while something plays; nothing playing (stopped for 3 s), every 3 s.
-                kotlinx.coroutines.delay(if (idle >= 3) 3_000 else 1_000)
+                // No extension listening: looked at now and then, for one turned on meanwhile.
+                kotlinx.coroutines.delay(if (!listening) 5_000 else if (idle >= 3) 3_000 else 1_000)
                 if (runtimes.values.none { it.listens(ExtensionRuntime.EVENT_PLAYBACK) }) {
                     if (listening) { playback.observe(null, System.currentTimeMillis()); listening = false }
                     continue
@@ -1653,8 +1655,8 @@ object Extensions {
                 when (action) {
                     "play" -> SongPlayer.play(by = "extension")
                     "pause" -> SongPlayer.pause(by = "extension")
-                    "next" -> SongPlayer.next()
-                    "previous" -> SongPlayer.previous()
+                    "next" -> SongPlayer.next(by = "extension")
+                    "previous" -> SongPlayer.previous(by = "extension")
                     "seek" -> argument?.let(SongPlayer::seekTo)
                 }
             }

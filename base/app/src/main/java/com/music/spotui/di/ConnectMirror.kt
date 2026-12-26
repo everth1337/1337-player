@@ -287,8 +287,8 @@ object ConnectMirror {
                 log("the page did not take ${w.uri}: played again")
                 playNow(w.uri, w.uri)
             } else backOff(w)
-            Follow.Pause -> { log("paused on another device"); want = w.copy(paused = true); LocalPlayer.pause() }
-            Follow.Resume -> { log("resumed on another device"); want = w.copy(paused = false); LocalPlayer.resume() }
+            Follow.Pause -> { log("paused on another device"); want = w.copy(paused = true); SoundGate.stopped("another device"); LocalPlayer.pause() }
+            Follow.Resume -> { log("resumed on another device"); want = w.copy(paused = false); SoundGate.asked("another device"); LocalPlayer.resume() }
             is Follow.Seek -> { log("moved to ${f.ms} ms on another device"); LocalPlayer.seekTo(f.ms) }
             Follow.Next -> { moved(web, s); followIfHere(web.uri, "next on another device") { LocalPlayer.next() } }
             Follow.Previous -> { moved(web, s); followIfHere(web.uri, "previous on another device") { LocalPlayer.previousItem() } }

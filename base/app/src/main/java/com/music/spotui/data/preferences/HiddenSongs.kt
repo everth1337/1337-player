@@ -41,17 +41,30 @@ object HiddenSongs {
     private fun set(context: Context, list: List<HiddenSong>) {
         songs = list
         ids = list.map { it.id }.toSet()
-        val arr = JSONArray().also { a ->
-            list.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("singer", it.singer).put("cover", it.coverUri)) }
-        }
-        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, json(list)).apply()
+    }
+
+    private fun json(list: List<HiddenSong>): String = JSONArray().also { a ->
+        list.forEach { a.put(JSONObject().put("id", it.id).put("title", it.title).put("singer", it.singer).put("cover", it.coverUri)) }
+    }.toString()
+
+    fun export(): String = json(songs)
+
+    /** Adds the songs of a backup not hidden here; on storage when this returns (the app starts again after it). */
+    fun merge(context: Context, text: String) {
+        val here = songs
+        val more = parse(text).filter { s -> here.none { it.id == s.id } }
+        if (more.isEmpty()) return
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY, json(here + more)).commit()
     }
 
     private fun load(context: Context): List<HiddenSong> {
         val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { arr.getJSONObject(it).let { o -> HiddenSong(o.getString("id"), o.optString("title"), o.optString("singer"), o.optString("cover")) } }
-        }.getOrDefault(emptyList())
+        return runCatching { parse(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun parse(raw: String): List<HiddenSong> {
+        val arr = JSONArray(raw)
+        return (0 until arr.length()).map { arr.getJSONObject(it).let { o -> HiddenSong(o.getString("id"), o.optString("title"), o.optString("singer"), o.optString("cover")) } }
     }
 }

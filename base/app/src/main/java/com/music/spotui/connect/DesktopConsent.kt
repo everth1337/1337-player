@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -135,6 +134,7 @@ private fun ConsentPage(o: DesktopConsent.Open) {
 private fun consentView(ctx: android.content.Context, o: DesktopConsent.Open, onHost: (String) -> Unit): WebView {
     // The default profile, on purpose: its cookies are the Web Player's, so the account is signed in already.
     val view = WebView(ctx)
+    app.myspoti.host.android.OtherPages.watch(view)
     view.settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
@@ -155,7 +155,9 @@ private fun consentView(ctx: android.content.Context, o: DesktopConsent.Open, on
         return true
     }
 
-    view.webViewClient = object : WebViewClient() {
+    view.webViewClient = object : app.myspoti.host.android.OtherPages.Client() {
+        override fun onGone() = DesktopConsent.finish(o, null)
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             reached(request.url.toString()) || request.url.scheme != "https"
 

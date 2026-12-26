@@ -464,11 +464,14 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
             override fun onRenderProcessGone(gone: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // Killed (memory pressure) or crashed: both end here. A late callback from a view
                 // that was already replaced must not tear down the healthy new one.
-                if (gone !== this@WebPlayerHost.view) return true
-                Logbook.log("renderer gone (crashed=${detail.didCrash()}, priority=${detail.rendererPriorityAtExit()}): rebuilding the page")
+                if (gone !== this@WebPlayerHost.view || asleep) return true
+                val rest = loadAsked && mayRest()
+                Logbook.log("renderer gone (crashed=${detail.didCrash()}, priority=${detail.rendererPriorityAtExit()}): ${if (rest) "left asleep, nobody needs it" else "rebuilding the page"}")
                 // The page is gone with it: the calls it had fail now, not each after its timeout.
                 onPageStarting?.invoke()
-                rebuild()
+                // In the background with nothing playing, Android wanted the memory back: a page
+                // built again at once only got the whole app killed next.
+                if (rest) main.post { if (gone === this@WebPlayerHost.view && !asleep) putAway("its renderer is gone") } else rebuild()
                 return true
             }
         }
@@ -495,6 +498,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
         (view as? AwakeWebView)?.releaseFromWindow()
         runCatching { view.stopLoading() }
         runCatching { view.destroy() }
+        asleep = false
         view = createView()
         pageStarts = 0
         _url.value = ""
@@ -515,7 +519,67 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
 
     fun load() = load(firstWatchMs = LOAD_WATCH_MS)
 
-    private fun load(firstWatchMs: Long) = main.post {
+    /**
+     * The page is put away: its WebView destroyed, so that its renderer (150 to 300 MB, and a
+     * script engine that never rests) leaves with it. Nothing can be asked of it until [wake].
+     */
+    @Volatile var asleep = false
+        private set
+
+    /** Told just before the page is put away, on the main thread. */
+    var onSleep: (() -> Unit)? = null
+
+    /** Whether the page is of no use right now (in the background, nothing playing on it). Main thread. */
+    var mayRest: () -> Boolean = { false }
+
+    /** Puts the page away until [wake] (or any load). Not over a sign-in, nor when nothing was loaded. Main thread. */
+    fun sleep(why: String) {
+        if (asleep || !loadAsked || _loginRequired.value || _loginLoad.value != LoginLoad.NONE) return
+        putAway(why)
+    }
+
+    private fun putAway(why: String) {
+        Logbook.log("page: put to sleep ($why)")
+        runCatching { flushCookies() }
+        onSleep?.invoke()
+        asleep = true
+        // No clock of the old page may load it again behind our back.
+        loadAsked = false
+        mainFrameFailed = false
+        pageFailures = 0
+        pageStarts = 0
+        for (r in listOf(drmWatch, loadTimeout, retryPlayerPage)) main.removeCallbacks(r)
+        // The page is gone: the calls it had fail now, not each after its timeout.
+        onPageStarting?.invoke()
+        _url.value = ""
+        val old = view
+        (old.parent as? ViewGroup)?.let { runCatching { it.removeView(old) } }
+        (old as? AwakeWebView)?.releaseFromWindow()
+        runCatching { old.stopLoading() }
+        // A WebView destroyed leaves its renderer behind for the next one, memory and all (seen: 170 MB
+        // half a minute later): ended here, unless another page of the app lives in it.
+        if (!OtherPages.any) runCatching { old.webViewRenderProcess?.terminate() }
+        runCatching { old.destroy() }
+    }
+
+    /** Builds the page again after [sleep] and loads the player; nothing when it is awake. */
+    fun wake(why: String) {
+        if (!asleep) return
+        main.post {
+            if (!asleep) return@post
+            Logbook.log("page: woken up ($why)")
+            awake { load(firstWatchMs = REBUILD_WATCH_MS) }
+        }
+    }
+
+    /** [run] on a living page: one asleep is built anew first. */
+    private fun awake(run: () -> Unit) = main.post {
+        if (!asleep) { run(); return@post }
+        asleep = false
+        rebuild(then = { loadAsked = true; run() })
+    }
+
+    private fun load(firstWatchMs: Long) = awake {
         pageStarts = 0
         loadAsked = true
         view.loadUrl(playerRoot())
@@ -568,7 +632,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     private fun playerRoot(): String = roots.getString(ROOT_KEY, null)?.takeIf { PLAYER_ROOT.matches(it) } ?: PLAYER_URL
 
     /** The player's own URL, not the page's current one: the bridge parks the page on an empty route. */
-    fun reload() = main.post {
+    fun reload() = awake {
         // A page whose player never started is not helped by loading it again in the same renderer.
         if (pageStarts > 0 && !drmAsked && _url.value.startsWith(PLAYER_URL) && newViewAllowed()) {
             Logbook.log("reload: the player never started on this page (no DRM request): new WebView instead")
@@ -641,7 +705,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
         main.postDelayed(retryPlayerPage, wait)
     }
 
-    fun openLogin() = main.post {
+    fun openLogin() = awake {
         // A player retry or load timeout still pending would replace the sign-in page just asked for.
         main.removeCallbacks(retryPlayerPage)
         main.removeCallbacks(loadTimeout)
@@ -650,7 +714,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     }
 
     /** Signs out of Spotify in this WebView, then shows the login page. */
-    fun logout() = main.post {
+    fun logout() = awake {
         roots.edit().remove(SIGNED_IN_KEY).apply()
         // The profile stays, with no account in it: the next sign-in on it is read as whoever it is.
         accounts.update { it.signedOut(profile) }
@@ -663,7 +727,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
      * a sign-in behind (the cookies and storage of a flow that never finished), and Spotify's page
      * answers "Oops! Something went wrong" to a flow it cannot match with its own state.
      */
-    fun retryLogin() = main.post { beginLoginLoad(); cleanSlate { view.loadUrl(LOGIN_URL) } }
+    fun retryLogin() = awake { beginLoginLoad(); cleanSlate { view.loadUrl(LOGIN_URL) } }
 
     /**
      * Before a report sent from the sign-in: what the page shows right now (its path, title, the
@@ -676,6 +740,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
         var finished = false
         val finish = { if (!finished) { finished = true; done() } }
         val url = _url.value
+        if (asleep) { finish(); return@post }
         Logbook.log("report asked from the sign-in: ${Logbook.noQuery(url).take(120)} load=${_loginLoad.value} steps=$loginSteps")
         if (!isLoginPage(url) && !LoginLoad.isSpotifyAccounts(url)) { finish(); return@post }
         main.postDelayed({ finish() }, 1_500)
@@ -856,7 +921,9 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     override suspend fun evaluate(script: String) {
         val done = CompletableDeferred<Unit>()
         main.post {
-            runCatching { view.evaluateJavascript(script, null) }
+            // A destroyed view drops the script without a word.
+            if (asleep) Logbook.log("script not run: the page is asleep")
+            else runCatching { view.evaluateJavascript(script, null) }
                 .onFailure { Logbook.log("script not run in the page: ${it.message}") }
             done.complete(Unit)
         }
@@ -867,7 +934,9 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     override suspend fun evaluateValue(script: String): String? {
         val done = CompletableDeferred<String?>()
         main.post {
-            runCatching { view.evaluateJavascript(script) { value -> done.complete(value) } }
+            // A destroyed view never answers: the caller would wait for good.
+            if (asleep) done.completeExceptionally(app.myspoti.spotify.bridge.BridgeException("page asleep"))
+            else runCatching { view.evaluateJavascript(script) { value -> done.complete(value) } }
                 .onFailure { done.completeExceptionally(app.myspoti.spotify.bridge.BridgeException("page not reachable: ${it.message}")) }
         }
         return done.await()
@@ -887,6 +956,8 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     fun attach(container: ViewGroup, visible: Boolean) = main.post {
         this.container = container
         lastVisible = visible
+        // Asleep: the page built at the next wake goes to this place by itself (see [rebuild]).
+        if (asleep) return@post
         // A <select> (the birth month on Spotify's sign-up page) opens its list as a dialog, which
         // needs an Activity: shown, the page works on the activity's context; hidden, on the
         // application's again, so no activity is kept by a page that outlives them. Same page, no reload.
@@ -951,7 +1022,7 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     }
 
     /** Frees the page (data saver, low memory). [load] brings it back. */
-    fun unload() = main.post { loadAsked = false; view.loadUrl("about:blank") }
+    fun unload() = main.post { loadAsked = false; if (!asleep) view.loadUrl("about:blank") }
 
     companion object {
         /** Logcat tag of the engine: `adb logcat -s Myspoti`. */

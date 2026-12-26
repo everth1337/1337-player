@@ -73,6 +73,8 @@ object NewReleaseNotifier {
         val account = com.music.spotui.data.api.ProfileCache.awaitId(context, 30_000)?.let(com.music.spotui.data.offline.OfflineAccounts::keyOf) ?: return
         val keySeen = "$KEY_SEEN.$account"; val keyAt = "$KEY_AT.$account"
         if (now - prefs.getLong(keyAt, 0L) in 0 until GAP_MS) return
+        // Twice or so a day: worth waking the page for a minute, which then goes back to sleep.
+        if (!MyspotiRuntime.awaitPage(30_000, "new releases")) return
         val feed = MyspotiRuntime.api.home.whatsNew(0, 30).items
         // What was kept before accounts were told apart goes to the first one read.
         val seen = (prefs.getString(keySeen, null) ?: prefs.getString(KEY_SEEN, null))?.split('\n')?.filter { it.isNotBlank() }

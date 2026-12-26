@@ -98,6 +98,11 @@ object OfflineStore {
     val tracks: SnapshotStateMap<String, OfflineTrack> = mutableStateMapOf()
     /** Songs in the download queue, or whose last attempt did not succeed. */
     val status: SnapshotStateMap<String, OfflineStatus> = mutableStateMapOf()
+    /**
+     * Songs a list sync took off the phone (never the ones the user removed), by track id: their files
+     * wait in the trash folder for [TrashRules.KEEP_DAYS] days and can be put back ([restore]).
+     */
+    val trash: SnapshotStateMap<String, TrashedTrack> = mutableStateMapOf()
     /** The download sources a [OfflineStatus.Failed] song waits for (not answering, inactive, still starting), by track id. */
     val notAnswering: SnapshotStateMap<String, String> = mutableStateMapOf()
 
@@ -184,8 +189,140 @@ object OfflineStore {
             if (aside > 0) runCatching { app.myspoti.host.android.Logbook.log("offline: download index not read in full; $aside files the index does not list kept in ${recoveredDir.name}/") }
             if (read != null && read.complete) saveIndex()
         }
+        loadTrash()
         kept.map { File(audioDir, it.file) }
     }
+
+    // ── Trash ──
+
+    private val trashDir: File get() = File(root, "trash")
+    private val trashIndexFile: File get() = File(trashDir, "index.json")
+    private fun trashFile(sub: File, name: String) = File(File(trashDir, sub.name), name)
+
+    /**
+     * Reads the trash. An entry without its file (a move the process did not survive, the song still
+     * in the downloads) is dropped, and a file no entry lists is deleted, only when the list was read.
+     */
+    private fun loadTrash() {
+        trash.clear()
+        if (!trashDir.isDirectory) return
+        val list = runCatching {
+            if (!trashIndexFile.exists()) emptyList() else JSONArray(trashIndexFile.readText()).let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    runCatching { a.getJSONObject(i).let { TrashedTrack(OfflineTrack.fromJson(it), it.optLong("trashed")) } }.getOrNull()
+                }
+            }
+        }.getOrNull() ?: return
+        list.filter { it.track.trackId !in tracks && trashFile(audioDir, it.track.file).isFile }.forEach { trash[it.track.trackId] = it }
+        val kept = trash.values.map { it.track }
+        sweep(audioDir, kept.map { it.file }); sweep(coverDir, kept.map { it.cover }); sweep(lyricsDir, kept.map { lyricsName(it.trackId) })
+        if (kept.size != list.size) saveTrash()
+        purgeTrash()
+    }
+
+    private fun sweep(sub: File, listed: List<String>) {
+        val names = listed.toSet()
+        File(trashDir, sub.name).listFiles()?.forEach { if (it.name !in names) it.delete() }
+    }
+
+    /** False when the list could not be saved (storage full…): the one before is kept. */
+    private fun saveTrash(): Boolean = runCatching {
+        val a = JSONArray()
+        trash.values.forEach { a.put(it.track.toJson().put("trashed", it.trashedAt)) }
+        com.music.spotui.data.writeTextSafely(trashIndexFile, a.toString())
+    }.onFailure { app.myspoti.host.android.Logbook.log("offline: trash list not saved: ${it.message}") }.isSuccess
+
+    /** Moves [from] to [to], over what is there; false when it is still where it was. */
+    private fun move(from: File, to: File): Boolean {
+        if (!from.isFile) return false
+        to.parentFile?.mkdirs()
+        to.delete()
+        return from.renameTo(to)
+    }
+
+    /**
+     * Takes [trackIds] off the downloads into the trash. In this order, so that a process killed at
+     * any point loses no song: the trash's list, the files, the downloads' index; at the next [load]
+     * a song is in the list whose folder has its file. A song that cannot be moved stays downloaded.
+     */
+    fun trashMany(trackIds: Collection<String>, now: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            val going = trackIds.toSet().mapNotNull { tracks[it] }.filterNot { it.isEpisode }
+            if (going.isEmpty()) return
+            going.forEach { t -> trash.put(t.trackId, TrashedTrack(t, now))?.let { old -> if (old.track.file != t.file) trashFile(audioDir, old.track.file).delete() } }
+            if (!saveTrash()) {
+                going.forEach { trash.remove(it.trackId) }
+                return
+            }
+            val moved = going.filter { t ->
+                val source = File(audioDir, t.file)
+                move(source, trashFile(audioDir, t.file)).also { ok ->
+                    if (ok) {
+                        if (t.cover.isNotBlank()) move(File(coverDir, t.cover), trashFile(coverDir, t.cover))
+                        lyricsFile(t.trackId)?.let { move(it, trashFile(lyricsDir, it.name)) }
+                    } else trash.remove(t.trackId)
+                } || !source.exists()
+            }
+            if (moved.size != going.size || moved.any { it.trackId !in trash }) {
+                app.myspoti.host.android.Logbook.log("offline: ${going.size - moved.size} songs could not go to the trash, kept")
+                saveTrash()
+            }
+            if (moved.isEmpty()) return
+            moved.forEach { tracks.remove(it.trackId); localIds.remove(localIdOf(it.trackId), it.trackId) }
+            saveIndex()
+            deleted(moved)
+        }
+        purgeTrash()
+        OfflineDownloader.roomMade()
+    }
+
+    /**
+     * Puts [trackIds] back from the trash into the downloads; returns the ones that are. The index
+     * lists them before their files move (see [trashMany]): one without its file is dropped by [load].
+     */
+    fun restore(trackIds: Collection<String>): Set<String> = synchronized(lock) {
+        val back = trackIds.toSet().mapNotNull { trash[it]?.track }.filter { it.trackId !in tracks && trashFile(audioDir, it.file).isFile }
+        if (back.isEmpty()) return emptySet()
+        if (runCatching { writeIndex(back) }.isFailure) return emptySet()
+        val done = back.filter { move(trashFile(audioDir, it.file), File(audioDir, it.file)) }
+        done.forEach { t ->
+            if (t.cover.isNotBlank()) move(trashFile(coverDir, t.cover), File(coverDir, t.cover))
+            lyricsFile(t.trackId)?.let { move(trashFile(lyricsDir, it.name), it) }
+            tracks[t.trackId] = t
+            localIds[localIdOf(t.trackId)] = t.trackId
+            status.remove(t.trackId)
+            trash.remove(t.trackId)
+        }
+        if (done.size != back.size) saveIndex()
+        saveTrash()
+        done.map { it.trackId }.toSet()
+    }
+
+    /** Deletes the songs of the trash whose time is over, or whose room is needed ([TrashRules]). */
+    fun purgeTrash(now: Long = System.currentTimeMillis()) {
+        if (trash.isEmpty()) return
+        synchronized(lock) { dropTrash(TrashRules.expired(trash.values.toList(), root.usableSpace, now)) }
+    }
+
+    /** Deletes every song of the trash; returns how many there were. */
+    fun emptyTrash(): Int = synchronized(lock) { trash.size.also { dropTrash(trash.keys.toSet()) } }
+
+    private fun dropTrash(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        ids.forEach { id ->
+            val t = trash.remove(id)?.track ?: return@forEach
+            trashFile(audioDir, t.file).delete()
+            if (t.cover.isNotBlank()) trashFile(coverDir, t.cover).delete()
+            trashFile(lyricsDir, lyricsName(id)).delete()
+        }
+        saveTrash()
+    }
+
+    fun trashBytes(): Long = trash.values.sumOf { it.track.bytes }
+
+    /** The cover of a song in the trash: its file there, else its address. */
+    fun trashCover(t: OfflineTrack): Any =
+        t.cover.takeIf { it.isNotBlank() }?.let { trashFile(coverDir, it) }?.takeIf { it.isFile } ?: t.coverUrl
 
     /**
      * Moves the files of [from] not in [listed] to [to], under another name when one is in the way;
@@ -244,7 +381,10 @@ object OfflineStore {
             }
             localIds[localIdOf(t.trackId)] = t.trackId
             status.remove(t.trackId)
+            // Downloaded anew: its copy in the trash has no use left.
+            if (trash.containsKey(t.trackId)) dropTrash(setOf(t.trackId))
         }
+        purgeTrash()
     }
 
     /**
@@ -281,6 +421,7 @@ object OfflineStore {
             audioDir.listFiles()?.forEach { it.delete() }
             coverDir.listFiles()?.forEach { it.delete() }
             lyricsDir.listFiles()?.forEach { it.delete() }
+            emptyTrash()
             saveIndex()
             deleted(all)
         }
@@ -373,9 +514,9 @@ object OfflineStore {
      * be saved (storage full…). A failed write keeps the last good index (and its backup) rather
      * than a half-written one: both are replaced whole or not at all.
      */
-    private fun writeIndex() {
+    private fun writeIndex(also: List<OfflineTrack> = emptyList()) {
         val a = JSONArray()
-        tracks.values.forEach { a.put(it.toJson()) }
+        (tracks.values + also).forEach { a.put(it.toJson()) }
         if (indexComplete && indexFile.exists()) {
             // Not worth failing the write for: the index itself is what matters.
             runCatching { com.music.spotui.data.writeBytesSafely(backupFile, indexFile.readBytes(), sync = false) }

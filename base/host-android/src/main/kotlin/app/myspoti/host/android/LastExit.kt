@@ -12,9 +12,11 @@ import java.io.File
  * to read (reported: crashes while typing in a playlist's search, with an empty report after).
  *
  * - A Kotlin/Java crash: its stack, written to storage by the default handler before Android ends
- *   the app, read and deleted at the next start.
+ *   the app, and put in the report at the next start.
  * - A freeze Android ended (ANR) or a native crash: Android's own record of the exit (API 30+),
  *   with the main thread's stack for an ANR.
+ *
+ * The last few stay in the [CrashJournal].
  *
  * Release builds rename the app's classes: the build's mapping file reads them back.
  */
@@ -22,14 +24,22 @@ object LastExit {
     private const val FILE = "last_crash.txt"
     private const val PREFS = "last_exit"
     private const val SEEN = "seen_at"
+    /** The version running now, for the exits Android tells about at the next start. */
+    private const val VERSION = "version"
+    /** The crashes already put in a report. */
+    private const val REPORTED = "reported_at"
 
     /** Called first thing at start: records crashes from now on, reports the last exit. */
     fun install(context: Context) {
         val app = context.applicationContext
+        val version = runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "?"
+        val folder = CrashJournal.folder(app)
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
                 val text = buildString {
+                    append(state(version, startedAt)).append('\n')
                     append("crash on ").append(thread.name).append(": ").append(error.toString()).append('\n')
                     error.stackTrace.take(40).forEach { append("  at ").append(it.toString()).append('\n') }
                     generateSequence(error.cause) { it.cause }.take(3).forEach { c ->
@@ -37,30 +47,52 @@ object LastExit {
                         c.stackTrace.take(15).forEach { append("  at ").append(it.toString()).append('\n') }
                     }
                 }
-                File(app.filesDir, FILE).writeText(text)
+                CrashJournal.add(folder, System.currentTimeMillis(), CrashJournal.Kind.CRASH, text)
             }
             previous?.uncaughtException(thread, error)
         }
-        runCatching { reportCrashFile(app) }
-        runCatching { reportExitInfo(app) }
+        runCatching { reportCrashes(app, folder) }
+        runCatching { reportExitInfo(app, folder) }
+        runCatching { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(VERSION, version).apply() }
     }
 
-    private fun reportCrashFile(context: Context) {
-        val f = File(context.filesDir, FILE)
-        if (!f.exists()) return
+    /** What an out-of-memory crash or a slow leak shows in: the version, how long it ran, the heap, the threads. */
+    private fun state(version: String, startedAt: Long): String {
+        val rt = Runtime.getRuntime()
+        val mb = 1L shl 20
+        return "version $version, up ${(android.os.SystemClock.elapsedRealtime() - startedAt) / 60_000} min, " +
+            "heap ${(rt.totalMemory() - rt.freeMemory()) / mb} of ${rt.maxMemory() / mb} MB, " +
+            "native ${android.os.Debug.getNativeHeapAllocatedSize() / mb} MB, threads ${Thread.activeCount()}"
+    }
+
+    private fun reportCrashes(context: Context, folder: File) {
+        // The single record kept before the journal.
+        val old = File(context.filesDir, FILE)
+        if (old.exists()) {
+            CrashJournal.add(folder, old.lastModified().takeIf { it > 0 } ?: System.currentTimeMillis(), CrashJournal.Kind.CRASH, old.readText())
+            old.delete()
+        }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val reported = prefs.getLong(REPORTED, 0L)
+        val fresh = CrashJournal.list(folder).filter { it.kind == CrashJournal.Kind.CRASH && it.at > reported }
+        fresh.maxOfOrNull { it.at }?.let { prefs.edit().putLong(REPORTED, it).apply() }
+        val last = fresh.firstOrNull() ?: return
         Logbook.log("previous run crashed:")
-        f.readLines().take(60).forEach { Logbook.log("  $it") }
-        f.delete()
+        last.text.lines().take(60).forEach { Logbook.log("  $it") }
     }
 
-    private fun reportExitInfo(context: Context) {
+    private fun reportExitInfo(context: Context, folder: File) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         val am = context.getSystemService(ActivityManager::class.java) ?: return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = prefs.getLong(SEEN, 0L)
-        val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 5).filter { it.timestamp > seen }
+        val exits = am.getHistoricalProcessExitReasons(context.packageName, 0, 16).filter { it.timestamp > seen }
         exits.maxOfOrNull { it.timestamp }?.let { prefs.edit().putLong(SEEN, it).apply() }
+        val version = prefs.getString(VERSION, null) ?: "?"
         for (e in exits.sortedBy { it.timestamp }) {
+            // Kept in the journal as well, with what is read below.
+            val kept = StringBuilder()
+            fun note(line: String) { Logbook.log("  $line"); kept.append(line).append('\n') }
             val reason = when (e.reason) {
                 ApplicationExitInfo.REASON_ANR -> "not responding (ANR)"
                 ApplicationExitInfo.REASON_CRASH -> "crash"
@@ -72,20 +104,43 @@ object LastExit {
             }
             val at = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date(e.timestamp))
             Logbook.log("previous exit at $at: $reason${e.description?.let { " ($it)" } ?: ""}")
+            // Android does not always know the size of an app that crashed.
+            val memory = (if (e.pss > 0) "memory ${e.pss / 1024} MB (resident ${e.rss / 1024} MB), " else "") + "importance ${e.importance}"
             // An ANR's trace: the main thread's stack is what was holding it.
             if (e.reason == ApplicationExitInfo.REASON_ANR) runCatching {
                 val trace = e.traceInputStream?.bufferedReader()?.use { it.readText() } ?: return@runCatching
                 val main = trace.substringAfter("\"main\"", "").lineSequence().take(30).toList()
-                main.forEach { Logbook.log("  $it") }
+                main.forEach { note(it) }
             }
             // A native crash's record is Android's tombstone (a protobuf): its readable strings, the
             // abort message, the signal and the stack's libraries and functions, say where it was
             // (dev 3135 crashed natively and the report had nothing but "native crash").
             if (e.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) runCatching {
                 val bytes = e.traceInputStream?.use { it.readBytes() } ?: return@runCatching
-                tombstoneLines(bytes).forEach { Logbook.log("  $it") }
+                tombstoneLines(bytes).forEach { note(it) }
+            }
+            val kind = journalKind(e.reason, e.importance) ?: continue
+            // The page's renderer is a process of its own: only its crash is worth a place.
+            if (e.processName != context.packageName && kind != CrashJournal.Kind.NATIVE) continue
+            // The crash handler already kept the stack: only the memory is added to it.
+            if (kind == CrashJournal.Kind.CRASH && CrashJournal.complete(folder, e.timestamp, kind, memory)) continue
+            runCatching {
+                CrashJournal.add(folder, e.timestamp, kind, "version $version, $memory\n$reason${e.description?.let { " ($it)" } ?: ""}\n$kept")
             }
         }
+    }
+
+    /**
+     * What an exit is in the journal, null when it is nothing wrong. Android ending an app nobody uses
+     * for its memory is everyday life; the same while it was in use (seen, or playing) is not.
+     */
+    internal fun journalKind(reason: Int, importance: Int): CrashJournal.Kind? = when (reason) {
+        ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> CrashJournal.Kind.CRASH
+        ApplicationExitInfo.REASON_ANR -> CrashJournal.Kind.FREEZE
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> CrashJournal.Kind.NATIVE
+        ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ->
+            CrashJournal.Kind.MEMORY.takeIf { importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE }
+        else -> null
     }
 
     /**

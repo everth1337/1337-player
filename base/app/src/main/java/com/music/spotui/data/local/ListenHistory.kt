@@ -106,6 +106,19 @@ object ListenHistory {
         }
     }
 
+    /** Adds the listens of a backup that are not here yet, in their place in time; returns how many. */
+    fun merge(more: List<Listen>): Int = synchronized(lock) {
+        val f = file ?: return 0
+        val mine = all()
+        val known = mine.mapTo(HashSet()) { it.atMs to it.key }
+        val fresh = more.filter { counts(it) && known.add(it.atMs to it.key) }
+        if (fresh.isEmpty()) return 0
+        val list = (mine + fresh).sortedBy { it.atMs }
+        com.music.spotui.data.writeTextSafely(f, list.joinToString("") { toLine(it) + "\n" })
+        loaded = list
+        fresh.size
+    }
+
     /** The history as last read, kept while the file only grows by [record]: not read again for every screen. */
     private var loaded: List<Listen>? = null
 

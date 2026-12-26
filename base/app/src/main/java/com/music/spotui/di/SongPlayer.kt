@@ -280,6 +280,11 @@ object SongPlayer {
                 kotlinx.coroutines.delay(REMOTE_REFRESH_MS)
                 val remote = _activeDevice.value != null
                 if (!remote && !PlaybackService.isRunning) continue
+                // Paused and out of sight: the page tells its changes itself, nothing to read.
+                if (!remote && !playing && !isBuffering && !PageSleep.visible) {
+                    kotlinx.coroutines.withTimeoutOrNull(IDLE_WAKE_MS) { refreshWake.receive() }
+                    continue
+                }
                 val now = SystemClock.elapsedRealtime()
                 val overdue = playing && !isBuffering && durationMs > 0 &&
                     positionMs + (now - positionAt) > durationMs + SONG_END_GRACE_MS
@@ -544,6 +549,7 @@ object SongPlayer {
         pendingUntil = 0L
         intentUri = ""; intentUntil = 0L
         wantPlayingUntil = 0L; wantPausedUntil = 0L
+        SoundGate.stopped("signed out")
         // Its own end puts nothing back on screen: the seq it ends with is no longer the last.
         seekSeq++; seekJob?.cancel(); seekUntil = 0L; seekUri = ""
         stateSeen = false
@@ -702,7 +708,7 @@ object SongPlayer {
         if (resumeWhenReady) {
             resumeWhenReady = false
             // The Web Player restored the last session paused: play what was tapped.
-            if (s.isPaused) transport { api.player.resume() }
+            if (s.isPaused && SoundGate.allows("the page is ready, play was tapped before")) transport { api.player.resume() }
         }
         val item = s.item
         val uri = item?.uri.orEmpty()
@@ -726,6 +732,8 @@ object SongPlayer {
         playing = resolvePlaying(s.isPaused)
         bufferingState.value = waiting(s)
         SpeakerKeepAlive.set(playing && _activeDevice.value == null)
+        // It plays and nobody asked for it here: the user's other device did (Spotify Connect).
+        if (playing && !s.isPaused && !SoundGate.open && transportsInFlight.get() == 0) SoundGate.asked("Spotify Connect")
         val lengthBefore = durationMs
         durationMs = item?.durationMs ?: 0L
         val reported = s.positionAt(System.currentTimeMillis())
@@ -789,6 +797,7 @@ object SongPlayer {
                     resumeAfterPull = null
                     main.post {
                         if (LocalPlayer.active.value || routing || _activeDevice.value != null) return@post
+                        if (!SoundGate.allows("playback pulled back to this phone")) return@post
                         app.myspoti.host.android.Logbook.log("audio: $pulledId pulled back to this phone: the extensions play it again")
                         resumeThroughExtensions()
                     }
@@ -1076,6 +1085,7 @@ object SongPlayer {
         waitReady: Boolean = true,
         checkAfter: Boolean = false,
         done: ((ok: Boolean) -> Unit)? = null,
+        wakes: Boolean = true,
         block: suspend (isLatest: () -> Boolean) -> Unit,
     ) {
         val gen = transportGen.incrementAndGet()
@@ -1103,6 +1113,8 @@ object SongPlayer {
                     if (gen != transportGen.get()) return@withLock
                     runningTransport = self
                     runningSince = SystemClock.elapsedRealtime()
+                    // Put to sleep in the background: a play or a skip wakes it.
+                    if (wakes) MyspotiRuntime.needPage("a play or a skip")
                     // A tap while the page loads (cold start, a reload): sent once it is there,
                     // instead of failing at once with "not ready".
                     if (waitReady && !api.ready.value && kotlinx.coroutines.withTimeoutOrNull(READY_WAIT_MS) { api.ready.first { it } } == null) {
@@ -1151,6 +1163,23 @@ object SongPlayer {
 
     /** Transports started and not over yet: [reconcile] leaves the screen to them meanwhile. */
     private val transportsInFlight = java.util.concurrent.atomic.AtomicInteger()
+
+    /** What Spotify's page is needed for right now, null: nothing, it may sleep (see [PageSleep]). */
+    fun pageUse(): String? {
+        val s = api.player.state.value
+        return when {
+            s != null && !s.isPaused -> "Spotify plays"
+            MyspotiRuntime.spotify.player.adPlaying.value -> "an ad"
+            routing || engineIntended() || transportsInFlight.get() > 0 -> "a song about to play"
+            _activeDevice.value != null -> "music on another device"
+            ConnectMirror.running || api.player.localMute -> "the play shown on Spotify"
+            api.jam.session.value != null -> "a Jam"
+            // Each next song an extension streams is looked up on Spotify; files need nothing.
+            LocalPlayer.active.value && LocalPlayer.playWhenReady() && LocalPlayer.streams() -> "songs an extension streams"
+            com.music.spotui.data.offline.OfflineDownloader.busy -> "downloads"
+            else -> null
+        }
+    }
 
     /** The transport holding [transportLock], and since when (see [TRANSPORT_STUCK_MS]). */
     @Volatile private var runningTransport: kotlinx.coroutines.Job? = null
@@ -1251,6 +1280,7 @@ object SongPlayer {
         songs: List<SongsModel>? = null, askExtensions: Boolean = true, alone: Boolean = false,
     ) {
         userActed()
+        SoundGate.asked("a song picked")
         // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.
         if (com.music.spotui.data.DataSaver.active) {
             main.post {
@@ -1353,7 +1383,7 @@ object SongPlayer {
                     if (!com.music.spotui.extensions.ExtensionAudio.awaiting(trackId)) spotifyPlayed.add(trackId)
                     routingState.value = null
                     val start = { spotifyFallbackId = trackId; fallback() }
-                    if (routedHeld) {
+                    if (routedHeld || !SoundGate.allows("no extension had the song")) {
                         app.myspoti.host.android.Logbook.log("audio: paused meanwhile, Spotify waits for a play")
                         routedHeld = false; bufferingState.value = false; heldFallback = start
                     } else start()
@@ -1439,6 +1469,7 @@ object SongPlayer {
         }
         app.myspoti.host.android.Logbook.log("local: Spotify did not play $title within ${FALLBACK_START_MS / 1000} s: the queue goes on with ${next.title}")
         android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, title), android.widget.Toast.LENGTH_SHORT).show()
+        if (!SoundGate.allows("the queue goes on after a song Spotify did not play")) return
         val name = rest!!.third
         playThroughExtensions(next.spotifyTrackId, next, name, fallback = {
             // The next one is not on the extensions either: Spotify is tried for it, watched the same way.
@@ -1727,7 +1758,7 @@ object SongPlayer {
         val q = _queue.value
         val songs = (listOfNotNull(q.current) + (q.queued + q.nextUp).map { it.song }).takeIf { l -> l.any { it.spotifyTrackId == trackId } }
         app.myspoti.host.android.Logbook.log("audio: the extension answered late for $trackId: it plays it from ${getCurrentPosition()} ms")
-        if (!isPlaying()) {
+        if (!isPlaying() || !SoundGate.allows("the extension answered late")) {
             val song = songs?.firstOrNull { it.spotifyTrackId == trackId } ?: q.current?.takeIf { it.spotifyTrackId == trackId } ?: return
             putPausedOnExtension(trackId, songs ?: listOf(song)) { }
             return
@@ -1742,6 +1773,7 @@ object SongPlayer {
      */
     fun followRemotePlay(item: app.myspoti.api.NowPlaying, contextUri: String?, positionMs: Long) {
         if (!item.uri.startsWith(SPOTIFY_TRACK_PREFIX)) {
+            SoundGate.asked("another device")
             ConnectMirror.stop("${item.uri} picked on another device", pausePage = false)
             LocalPlayer.stop()
             return
@@ -1759,6 +1791,8 @@ object SongPlayer {
     fun backThroughExtensions() {
         if (LocalPlayer.active.value || routing || !com.music.spotui.data.preferences.ConnectMirrorPref.on) return
         if (api.player.state.value?.isPaused != false) return
+        // It plays here already, moved here by the user from their other device.
+        if (!SoundGate.open) SoundGate.asked("Spotify Connect")
         _activeDevice.value = null
         if (resumeThroughExtensions()) app.myspoti.host.android.Logbook.log("mirror: playback back on this phone, the extensions play it again")
     }
@@ -1787,7 +1821,8 @@ object SongPlayer {
     /** [by]: who asked, for the diagnostic (the app's screens, the media session, an extension...). */
     fun play(by: String = "user") {
         app.myspoti.host.android.Logbook.log("play asked by $by")
-        if (by != BY_CALL) callPause.userActed()
+        if (by == BY_CALL) { if (!SoundGate.released(by)) return }
+        else { SoundGate.asked(by); callPause.userActed() }
         userActed()
         val held = routedHeld
         routedHeld = false
@@ -1842,8 +1877,9 @@ object SongPlayer {
     }
 
     fun pause(by: String = "user") {
-        if (by != BY_CALL) callPause.userActed()
         app.myspoti.host.android.Logbook.log("pause asked by $by")
+        if (by == BY_CALL) SoundGate.held(by)
+        else { callPause.userActed(); SoundGate.stopped(by) }
         userActed()
         Haptics.click(); cancelBurst(); pauseSilently()
     }
@@ -1860,11 +1896,15 @@ object SongPlayer {
         callPause.userActed()
         resumeWhenReady = false
         if (_activeDevice.value != null || com.music.spotui.cast.CastPlayback.active) return
+        SoundGate.stopped("headphones unplugged")
         if (isPlaying() || routing || engineIntended()) pause(by = "headphones unplugged")
     }
 
     /** [send] false: the engine has paused already (the sleep timer's fade). */
     private fun pauseSilently(send: Boolean = true) {
+        // Paused by the app itself (the sleep timer, autoplay off): music is over until asked for.
+        // A call's pause ([pause]) keeps its own mark and gets the music back.
+        SoundGate.stoppedUnlessHeld("paused by the app")
         // A play still waiting for the page is over with this pause.
         resumeWhenReady = false
         if (routingState.value != null) {
@@ -1880,7 +1920,8 @@ object SongPlayer {
         if (LocalPlayer.active.value) { LocalPlayer.pause(); return }
         intendPaused()
         positionMs = getCurrentPosition(); positionAt = SystemClock.elapsedRealtime(); playing = false
-        if (send) { transport(pullBack = false) { api.player.pause() }; jamFollowUp(wantPaused = true) }
+        // A page asleep plays nothing: there is nothing to pause, and no reason to wake it.
+        if (send && !MyspotiRuntime.host.asleep) { transport(pullBack = false, wakes = false) { api.player.pause() }; jamFollowUp(wantPaused = true) }
     }
 
     /**
@@ -1922,6 +1963,8 @@ object SongPlayer {
         heldFallback = null
         // The session put back at launch goes on here: the page's own next is another list's.
         if (resumeRestoredLocal(1)) return
+        // A skip plays the song it lands on; one the app makes (a hidden song) goes on only if music is wanted.
+        if (by == "hidden song" || by == "not interested") { if (!SoundGate.allows("a hidden song is skipped")) return } else SoundGate.asked("next, $by")
         cancelRepeatOnce("next")
         com.music.spotui.extensions.Extensions.skipAsked("forward")
         // Spotify is refusing licences: every skip asks for one more and makes the limit last
@@ -2126,6 +2169,7 @@ object SongPlayer {
         userActed()
         Haptics.click()
         if (LocalPlayer.active.value) { LocalPlayer.previous(); return }
+        SoundGate.asked("previous, $by")
         heldFallback = null
         if (restoredLocal) {
             // Nothing before it was kept: the song put back at launch starts over.
@@ -2637,7 +2681,7 @@ object SongPlayer {
             sender = { uri, on -> libraryLock.withLock { writeLibrary(uri, on) }; if (uri.startsWith(SPOTIFY_TRACK_PREFIX)) likedChanges.value++ },
             // The engine is started after the app's graph: wait for it, then for Spotify to answer,
             // then for the session's account (unknown after a session lost: it may be another one).
-            ready = { awaitEngine(); api.ready.first { it }; com.music.spotui.data.api.ProfileCache.awaitId(context, ACCOUNT_WAIT_MS) },
+            ready = { awaitEngine(); MyspotiRuntime.needPage("a like to send"); api.ready.first { it }; com.music.spotui.data.api.ProfileCache.awaitId(context, ACCOUNT_WAIT_MS) },
             account = { com.music.spotui.data.api.ProfileCache.id },
             onAvailable = { scope.launch { kotlinx.coroutines.delay(3_000); com.music.spotui.data.LibraryOutbox.request() } },
         )
@@ -3098,6 +3142,7 @@ object SongPlayer {
             if (at >= 0 && resumeRestoredLocal(at + if (q.current != null) 1 else 0)) return
         }
         val target = apiItem(item) ?: return
+        SoundGate.asked("a song of the queue")
         cancelBurst()
         playedByHand = item.uri
         val id = trackIdOf(item.uri)
@@ -3419,6 +3464,7 @@ object SongPlayer {
         val kept = songs.withIndex().filter { (_, s) -> s.spotifyTrackId in downloads || streams && s.spotifyTrackId.isNotBlank() }
         val list = kept.map { (_, s) -> downloads[s.spotifyTrackId]?.let(store::toLocalTrack) ?: com.music.spotui.extensions.ExtensionAudio.localTrack(s) }
         // In the list it was played in, as the extensions' resume does.
+        SoundGate.asked("the queue put back at launch")
         LocalPlayer.play(list, kept.indexOfFirst { it.index == from }.coerceAtLeast(0), startMs = if (from == 0) getCurrentPosition() else 0L,
             context = np.contextName.ifBlank { null }, contextUri = np.contextUri, continues = streams)
         return true

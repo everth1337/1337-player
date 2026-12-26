@@ -144,6 +144,9 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
     }
 
     val listState = rememberLazyListState()
+    val trashTitle = com.music.spotui.ui.components.trashCardTitle()
+    var showTrash by rememberSaveable { mutableStateOf(false) }
+    if (showTrash) com.music.spotui.ui.components.TrashDialog(onDismiss = { showTrash = false })
     ImmersivePageFrame {
         if (tracks.isEmpty() && waiting.isEmpty()) {
             Column(
@@ -165,6 +168,10 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                     style = Immersive.Subhead, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                if (trashTitle != null) {
+                    Spacer(Modifier.size(20.dp))
+                    NoticeCard(title = trashTitle, detail = stringResource(R.string.trash_card_detail), onClick = { showTrash = true })
+                }
             }
         } else {
             LazyColumn(
@@ -295,6 +302,9 @@ fun ImmersiveDownloadsScreen(navController: NavController) {
                             )
                         },
                     )
+                }
+                if (trashTitle != null && find.isBlank()) item(key = "downloads:trash") {
+                    NoticeCard(title = trashTitle, detail = stringResource(R.string.trash_card_detail), onClick = { showTrash = true })
                 }
                 if (shown.isEmpty() && shownWaiting.isEmpty() && find.isNotBlank()) item(key = "downloads:find-empty") {
                     com.music.spotui.ui.immersive.components.ImmersiveMessageState(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))

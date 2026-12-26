@@ -27,6 +27,11 @@ class MyspotiApplication : Application() {
         // Spotify session (hidden Web Player + API), caches, downloads, data saver.
         Graph.init(this)
         SongPlayer.attachEngine(Graph.currentSongState)
+        // Music started without a tap asks the common guard, the page's own restarts included.
+        if (app.myspoti.host.android.MyspotiRuntime.isStarted)
+            app.myspoti.host.android.MyspotiRuntime.spotify.player.mayStart = com.music.spotui.di.SoundGate::allows
+        // The hidden Spotify page rests while the app is out of sight and plays nothing.
+        com.music.spotui.di.PageSleep.install(this)
         // Headphones or Bluetooth gone: pause rather than play on the speaker.
         com.music.spotui.di.NoisyAudio.register(this)
         // Downloaded songs are no longer reported to Spotify: drop the old report queue,
@@ -42,7 +47,9 @@ class MyspotiApplication : Application() {
             val all = com.music.spotui.extensions.Extensions.registry.value.extensions
             listOf("extensions" to (all.joinToString { "${it.id} ${it.version}${if (it.enabled) "" else " (off)"}" }.ifEmpty { "none" })) +
                 // The last plays through the extensions, newest first, masked (no query strings, headers or stored values).
-                com.music.spotui.extensions.Extensions.attempts.last().map { "play attempt" to it.summary() }
+                com.music.spotui.extensions.Extensions.attempts.last().map { "play attempt" to it.summary() } +
+                // Who started and stopped the music, and the automatic starts refused.
+                com.music.spotui.di.SoundGate.report().map { "sound" to it }
         }
         prefetch()
         // New releases of the artists followed, said in a notification (a setting).

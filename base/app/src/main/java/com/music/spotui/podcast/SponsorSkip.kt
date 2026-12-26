@@ -35,6 +35,8 @@ object SponsorSkip {
     private const val CHECK_MS = 500L
     /** Between checks while nothing is to be skipped (off, music, paused, nothing ahead). */
     private const val IDLE_MS = 3_000L
+    /** The same with nothing playing at all: an episode that starts is seen within it. */
+    private const val REST_MS = 10_000L
     /** Episodes whose answer is kept. */
     private const val CACHE_SIZE = 48
     /** A failed lookup (no network) is tried again after that. */
@@ -63,9 +65,9 @@ object SponsorSkip {
 
     /** One check, on the main thread; returns how long to wait before the next one. */
     private fun tick(): Long {
-        if (!SponsorBlockPref.on) return IDLE_MS
+        if (!SponsorBlockPref.on) return if (SongPlayer.isPlaying()) IDLE_MS else REST_MS
         val uri = SongPlayer.nowPlaying.value.uri
-        if (!uri.startsWith("spotify:episode:")) return IDLE_MS
+        if (!uri.startsWith("spotify:episode:")) return if (SongPlayer.isPlaying()) IDLE_MS else REST_MS
         val duration = SongPlayer.getDuration()
         val segments = synchronized(cache) { cache[uri] }
         if (segments == null) {

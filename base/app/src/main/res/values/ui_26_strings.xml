@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Songs a list sync took off the phone, kept a few days (OfflineStore.trash). -->
+    <string name="trash_title">Downloads trash</string>
+    <string name="trash_card">Trash: %1$d songs, %2$s</string>
+    <string name="trash_card_detail">Songs that left your downloaded lists can be put back</string>
+    <string name="trash_intro">These songs left your downloaded lists, so the app took them off the phone. After %1$d days they are deleted for good.</string>
+    <string name="trash_days_left">%2$d d left · %1$s</string>
+    <string name="trash_restore">Put back</string>
+    <string name="trash_restore_all">Put all back</string>
+    <string name="trash_clear">Empty</string>
+    <string name="trash_clear_sure">Delete for good?</string>
+    <string name="trash_restored">Songs put back: %1$d</string>
+    <string name="trash_restore_failed">Could not put the songs back. Check the free space.</string>
+    <!-- Backup of the history, lists and settings to a file. -->
+    <string name="backup_title">Backup</string>
+    <string name="backup_save_title">Save a backup</string>
+    <string name="backup_save_detail">Listening history, phone playlists, radio, hidden songs and settings. Your Spotify sign-in is not in the file.</string>
+    <string name="backup_restore_title">Restore from a backup</string>
+    <string name="backup_restore_detail">Adds what is missing and deletes nothing. The settings are replaced.</string>
+    <string name="backup_saved">Backup saved</string>
+    <string name="backup_save_failed">The backup was not saved. Try another folder.</string>
+    <string name="backup_bad_file">This is not a 1337 Player backup, or the file is damaged</string>
+    <string name="backup_too_new">This backup was made by a newer version. Update the app first.</string>
+    <string name="backup_from">Backup of %1$s</string>
+    <string name="backup_contents">Listens: %1$d\nPhone playlists: %2$d\nRadio stations: %3$d\nHidden songs: %4$d</string>
+    <string name="backup_restart_note">The app starts again after this, and the music stops.</string>
+    <string name="backup_restore_button">Restore</string>
+    <string name="backup_partial">Not everything was restored</string>
+    <!-- The last crashes, kept on the phone. -->
+    <string name="crash_journal_title">Crash journal</string>
+    <string name="crash_journal_none">No crashes noted</string>
+    <string name="crash_journal_detail">Entries: %1$d, the last one %2$s</string>
+    <string name="crash_kind_crash">The app crashed</string>
+    <string name="crash_kind_freeze">The app froze</string>
+    <string name="crash_kind_native">A system component crashed</string>
+    <string name="crash_kind_memory">Closed for lack of memory</string>
+    <string name="crash_share">Share</string>
+    <string name="crash_clear">Clear</string>
+</resources>

@@ -128,6 +128,9 @@ object OfflineDownloader {
 
     fun pendingCount(): Int = synchronized(pending) { pending.size }
 
+    /** A song is being fetched right now. */
+    val busy: Boolean get() = running.isNotEmpty()
+
     /**
      * Songs no source had (trackId → when), kept on disk: a list sync at the next launch does not search
      * them all again (minutes of network and battery each time) before [UNAVAILABLE_RETRY_MS]. A song
@@ -186,6 +189,12 @@ object OfflineDownloader {
      * the user asks for.
      */
     private fun pauseForStorage() {
+        // The trash first: it only holds songs already taken off. The queue then goes on by itself.
+        val dropped = OfflineStore.emptyTrash()
+        if (dropped > 0) {
+            runCatching { app.myspoti.host.android.Logbook.log("offline: storage full, $dropped songs of the trash deleted") }
+            return
+        }
         val first = freeAtStoragePause < 0
         freeAtStoragePause = freeSpace().coerceAtLeast(0L)
         backgroundPaused = true
@@ -282,6 +291,19 @@ object OfflineDownloader {
     }
 
     private fun enqueueAll(list: List<Request>) {
+        // A song still in the trash is put back instead of fetched again (unless a quality was picked for it).
+        val inTrash = list.filter { OfflineStore.trash.containsKey(it.trackId) && (it.auto || it.quality.isBlank()) }
+        if (inTrash.isEmpty()) { enqueueNew(list); return }
+        val ids = inTrash.map { it.trackId }.toSet()
+        enqueueNew(list.filterNot { it.trackId in ids })
+        scope.launch {
+            OfflineStore.restore(ids)
+            // Not possible (storage full…): downloaded as usual; the ones that are back are left out there.
+            enqueueNew(inTrash)
+        }
+    }
+
+    private fun enqueueNew(list: List<Request>) {
         val added = synchronized(pending) {
             list.filter { r ->
                 // Last guard before the track download path, whatever the caller (resume, retry, list).
@@ -365,8 +387,9 @@ object OfflineDownloader {
     /**
      * [remove] for many songs at once (a downloaded list taken off the phone): the queue and the
      * index are each written once. One song at a time, a list of 1,000 rewrote both files 1,000 times.
+     * [toTrash]: taken off by a list sync, not by the user; the songs can be put back ([OfflineStore.trashMany]).
      */
-    fun removeMany(trackIds: Collection<String>) {
+    fun removeMany(trackIds: Collection<String>, toTrash: Boolean = false) {
         if (trackIds.isEmpty()) return
         val ids = trackIds.toSet()
         val queued = synchronized(pending) { ids.count { pending.remove(it) != null } > 0 }
@@ -377,7 +400,7 @@ object OfflineDownloader {
         }
         scope.launch {
             if (queued) synchronized(pending) { savePending() }
-            OfflineStore.removeMany(ids)
+            if (toTrash) OfflineStore.trashMany(ids) else OfflineStore.removeMany(ids)
         }
     }
 

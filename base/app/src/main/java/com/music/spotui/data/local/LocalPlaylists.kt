@@ -110,6 +110,50 @@ object LocalPlaylists {
         }
     }
 
+    // ── Backup ──
+
+    fun export(): String = synchronized(lock) { ensureLoaded(); write() }
+
+    /**
+     * Brings the lists of a backup back: the missing ones, and the missing songs of those still here.
+     * A song's address is this phone's number for the file, which means another song on another phone:
+     * [files] (the music on this phone) puts it right ([rematch]).
+     */
+    fun merge(text: String, files: List<LocalTrack>) {
+        val saved = parse(text) ?: throw IllegalArgumentException("another version")
+        update {
+            saved.playlists.forEach { p ->
+                val mine = playlists[p.id]
+                val back = rematch(p.items, files)
+                playlists[p.id] = if (mine == null) p.copy(items = back) else mine.copy(items = plus(mine.items, back))
+            }
+            saved.additions.forEach { (id, list) -> additions[id] = plus(additions[id].orEmpty(), rematch(list, files)) }
+        }
+    }
+
+    private fun plus(mine: List<LocalItem>, back: List<LocalItem>): List<LocalItem> {
+        val here = mine.mapTo(HashSet()) { it.key }
+        return mine + back.filter { it.key !in here }
+    }
+
+    /**
+     * [items] pointing at the same songs among [files]: as they are when their address still is that
+     * song, else the file with the same title and artist and about the same length. A song not found
+     * keeps its address when no other song has it (its file may come back), else it is left out.
+     */
+    internal fun rematch(items: List<LocalItem>, files: List<LocalTrack>): List<LocalItem> {
+        if (files.isEmpty()) return items
+        val byUri = files.associateBy { it.uri.toString() }
+        fun same(i: LocalItem, f: LocalTrack) = f.title.equals(i.title, ignoreCase = true) && f.artist.equals(i.artist, ignoreCase = true) &&
+            kotlin.math.abs(f.durationMs - i.durationMs) <= 2_000
+        return items.mapNotNull { i ->
+            val there = byUri[i.uri]
+            if (there != null && same(i, there)) return@mapNotNull i
+            files.firstOrNull { same(i, it) }?.let { return@mapNotNull i.copy(uri = it.uri.toString(), artUri = it.artUri.toString()) }
+            i.takeIf { there == null }
+        }
+    }
+
     // ── JSON ──
 
     private fun itemJson(i: LocalItem) = JSONObject().put("key", i.key).put("uri", i.uri).put("title", i.title)
@@ -133,14 +177,25 @@ object LocalPlaylists {
     }
 
     internal fun read(text: String) {
+        val saved = parse(text) ?: return
+        saved.playlists.forEach { playlists[it.id] = it }
+        additions.putAll(saved.additions)
+    }
+
+    internal class Saved(val playlists: List<LocalPlaylist>, val additions: Map<String, List<LocalItem>>)
+
+    /** [text] read, null when it is another version's. */
+    internal fun parse(text: String): Saved? {
         val o = JSONObject(text)
-        if (o.optInt("version") != VERSION) return
+        if (o.optInt("version") != VERSION) return null
         val lists = o.optJSONArray("playlists") ?: JSONArray()
-        for (i in 0 until lists.length()) {
+        val read = (0 until lists.length()).map { i ->
             val p = lists.getJSONObject(i)
-            playlists[p.getString("id")] = LocalPlaylist(p.getString("id"), p.optString("name"), items(p.optJSONArray("items")), p.optLong("created"))
+            LocalPlaylist(p.getString("id"), p.optString("name"), items(p.optJSONArray("items")), p.optLong("created"))
         }
         val adds = o.optJSONObject("additions") ?: JSONObject()
-        adds.keys().forEach { id -> items(adds.optJSONArray(id)).takeIf { it.isNotEmpty() }?.let { additions[id] = it } }
+        val added = LinkedHashMap<String, List<LocalItem>>()
+        adds.keys().forEach { id -> items(adds.optJSONArray(id)).takeIf { it.isNotEmpty() }?.let { added[id] = it } }
+        return Saved(read, added)
     }
 }

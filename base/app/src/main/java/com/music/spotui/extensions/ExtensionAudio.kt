@@ -311,7 +311,7 @@ object ExtensionAudio {
         return withContext(Dispatchers.Main) {
             isLatest().also {
                 if (it) LocalPlayer.play(tracks, at, shuffle = shuffle, context = context, contextUri = contextUri, startMs = startMs, continues = true,
-                    paused = com.music.spotui.di.SongPlayer.routedHeld)
+                    paused = com.music.spotui.di.SongPlayer.routedHeld || !com.music.spotui.di.SoundGate.allows("the extension answered"))
                 else app.myspoti.host.android.Logbook.log("audio: ${picked.title} answered after a newer pick, not played")
             }
         }
@@ -365,6 +365,7 @@ object ExtensionAudio {
     private suspend fun lookup(trackId: String): SongsModel? = runCatching {
         kotlinx.coroutines.withTimeout(LOOKUP_MS) {
             val api = app.myspoti.host.android.MyspotiRuntime.api
+            app.myspoti.host.android.MyspotiRuntime.needPage("a song to look up")
             api.ready.first { it }
             com.music.spotui.di.Graph.api.songOf(api.catalog.track("spotify:track:$trackId"))
         }

@@ -163,6 +163,17 @@ object LocalPlayer {
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             log("playWhenReady $playWhenReady (${PLAY_WHEN_READY_REASONS.getOrElse(reason - 1) { "reason $reason" }})")
+            // The last net: whatever started it, nothing is heard here while no music is wanted.
+            if (playWhenReady && !SoundGate.open) {
+                log("started with no music wanted: paused at once")
+                p.pause()
+                return
+            }
+            // Another app took the sound for good, or the output went: music is over until asked for.
+            if (!playWhenReady && exo === p && !CastPlayback.active) when (reason) {
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> SoundGate.stopped("another app took the sound")
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> SoundGate.stopped("headphones unplugged")
+            }
             // A song on repeat paused at its end (see LocalRepeat): it starts again at 0:00.
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && playAgain(p)) return
             // A pause (or a lost focus) during a fade stops the fading-out song too.
@@ -451,6 +462,7 @@ object LocalPlayer {
      */
     fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false, includeSpotifyQueue: Boolean = true) {
         if (list.isEmpty()) return
+        if (!paused) SoundGate.asked("a list picked")
         // Another song picked: repeat once was for the song left.
         val shown = SongPlayer.nowPlaying.value.uri.substringAfterLast(':')
         val picked = list.getOrNull(index.coerceIn(0, list.lastIndex))?.let(::spotifyId).orEmpty()
@@ -1514,6 +1526,9 @@ object LocalPlayer {
         exo?.let { if (it.hasPreviousMediaItem()) { com.music.spotui.extensions.Extensions.skipAsked("backward"); it.seekToPreviousMediaItem() } }
     }
 
+    /** The queue holds songs an extension streams, not files only. */
+    fun streams(): Boolean = tracks.any { it.uri.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }
+
     /** The Spotify ids of the songs before and after the current one ("" when none or no id). */
     fun neighbourIds(): Pair<String, String> {
         val i = exo?.currentMediaItemIndex ?: return "" to ""
@@ -1574,15 +1589,19 @@ object LocalPlayer {
     /** The current song is one the user queued ("Playing from the queue"). */
     fun fromQueue(): Boolean = playingQueued?.let { it === current() } == true
 
-    /** A tap on the song at [index] of the queue: it plays at once; the songs queued before it stay queued. */
-    fun skipTo(index: Int) {
+    /**
+     * A tap on the song at [index] of the queue: it plays at once; the songs queued before it stay
+     * queued. [byItself]: why the queue moves there without a tap (it plays only if music is wanted).
+     */
+    fun skipTo(index: Int, byItself: String? = null) {
         val p = exo ?: return
         if (index !in tracks.indices) return
         endFade()
         if (index != p.currentMediaItemIndex) cancelOnce("another song picked in the queue")
         val (order, at) = LocalQueueOrder.skip(tracks.toList(), p.currentMediaItemIndex, index, isQueued)
         if (order != tracks) arrange(order)
-        p.seekTo(at, 0L); p.play()
+        p.seekTo(at, 0L)
+        if (byItself?.let(SoundGate::allows) ?: true.also { SoundGate.asked("a song of the queue") }) p.play()
     }
 
     /**
@@ -1741,7 +1760,7 @@ object LocalPlayer {
         tracks.addAll(added)
         p.addMediaItems(added.map(::item))
         log("queue ended, continuing with ${added.size} songs (song radio)")
-        if (moveOnWhenReady) { moveOnWhenReady = false; skipTo(from) } else prefetchNext(p)
+        if (moveOnWhenReady) { moveOnWhenReady = false; skipTo(from, byItself = "the song radio came") } else prefetchNext(p)
         publish()
     }
 
@@ -2042,7 +2061,7 @@ object LocalPlayer {
         log("back from casting at ${atMs / 1000} s")
         p.seekTo(atMs.coerceAtLeast(0))
         p.prepare()
-        p.playWhenReady = playing
+        p.playWhenReady = playing && SoundGate.allows("back from a Cast device")
         publish()
     }
 

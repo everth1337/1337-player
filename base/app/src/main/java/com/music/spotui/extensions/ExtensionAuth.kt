@@ -7,7 +7,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -172,6 +171,7 @@ private fun AuthPage(current: ExtensionAuth.Open) {
 @SuppressLint("SetJavaScriptEnabled")
 private fun authView(ctx: android.content.Context, o: ExtensionAuth.Open, onHost: (String) -> Unit): WebView {
     val view = WebView(ctx)
+    app.myspoti.host.android.OtherPages.watch(view)
     // The sign-in page in the app's language when its site offers it (the WebView's own header
     // follows the phone, not a language picked in Myspoti).
     val language = mapOf("Accept-Language" to Extensions.language().let { if (it.contains('-')) "$it,${it.substringBefore('-')};q=0.9" else it } + ",en;q=0.5")
@@ -204,7 +204,9 @@ private fun authView(ctx: android.content.Context, o: ExtensionAuth.Open, onHost
     /** Only web pages in this view: no app, intent or file scheme leaves it. */
     fun refused(uri: android.net.Uri) = uri.scheme != "https" && uri.scheme != "http"
 
-    view.webViewClient = object : WebViewClient() {
+    view.webViewClient = object : app.myspoti.host.android.OtherPages.Client() {
+        override fun onGone() = ExtensionAuth.finish(o, null, "the page crashed")
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             reached(request.url.toString()) || refused(request.url)
 
@@ -228,7 +230,7 @@ private fun authView(ctx: android.content.Context, o: ExtensionAuth.Open, onHost
             val probe = WebView(view.context)
             // The same profile: even the first request of the new window never carries other cookies.
             WebViewCompat.setProfile(probe, ExtensionAuth.profile(o.extensionId))
-            probe.webViewClient = object : WebViewClient() {
+            probe.webViewClient = object : app.myspoti.host.android.OtherPages.Client() {
                 private var taken = false
                 private fun take(url: String) {
                     if (taken) return

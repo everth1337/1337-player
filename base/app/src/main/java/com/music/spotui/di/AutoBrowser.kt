@@ -318,8 +318,7 @@ object AutoBrowser {
 
     /** [MyspotiRuntime.api.ready], waited for (bounded) — the page loads after the car connects. */
     private suspend fun awaitPlayer(): Boolean =
-        MyspotiRuntime.api.ready.value ||
-            withTimeoutOrNull(READY_WAIT_MS) { MyspotiRuntime.api.ready.first { it } } != null
+        MyspotiRuntime.awaitPage(READY_WAIT_MS, "the car")
 
     // ── Playing ──
 

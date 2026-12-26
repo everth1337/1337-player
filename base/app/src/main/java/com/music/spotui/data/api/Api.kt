@@ -155,7 +155,7 @@ class Api constructor(
      * any network after 3 s, it cannot get there: a page then says so instead of loading for 30.
      */
     private suspend fun ready(): Boolean {
-        suspend fun within(ms: Long) = withTimeoutOrNull(ms) { api.ready.first { it } } != null
+        suspend fun within(ms: Long) = app.myspoti.host.android.MyspotiRuntime.awaitPage(ms, "a list or a page to read")
         return within(3_000) || (hasNetwork() && within(27_000))
     }
 

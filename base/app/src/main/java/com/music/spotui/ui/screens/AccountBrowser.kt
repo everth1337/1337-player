@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.WebView
-import android.webkit.WebViewClient
+
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -35,7 +35,10 @@ class AccountBrowser : ComponentActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             host.cookies().setAcceptThirdPartyCookies(this, true)
-            webViewClient = WebViewClient()
+            app.myspoti.host.android.OtherPages.watch(this)
+            webViewClient = object : app.myspoti.host.android.OtherPages.Client() {
+                override fun onGone() = finish()
+            }
         }
         val url = intent.getStringExtra(EXTRA_URL) ?: ACCOUNT_URL
         val language = com.music.spotui.data.AppLanguage.current(this).ifEmpty { null }

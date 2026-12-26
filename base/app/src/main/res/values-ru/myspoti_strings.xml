@@ -278,7 +278,7 @@
     <string name="setup_quality_title">Качество звука</string>
     <string name="setup_quality_subtitle">Выберите, как 1337 Player воспроизводит и сохраняет вашу музыку. Позже это можно изменить в настройках.</string>
     <string name="downloads_off_toast">Загрузки отключены. Включите их в настройках.</string>
-    <string name="quality_streaming_high_detail">160 kbit/s</string>
+    <string name="quality_streaming_high_detail">160 кбит/с</string>
     <string name="quality_download_small">Наименьшее</string>
     <string name="quality_download_small_detail">Небольшой файл источника или AAC 96 кбит/с после конвертации; размер может отличаться</string>
     <string name="settings_solid_nav_title">Сплошная нижняя панель</string>

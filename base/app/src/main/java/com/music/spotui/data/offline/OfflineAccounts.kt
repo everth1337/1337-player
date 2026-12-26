@@ -112,7 +112,9 @@ object OfflineAccounts {
         File(dir, "index.json").length() > 2 || File(dir, "collections.json").length() > 2 ||
             File(dir, "pending.json").length() > 2 || File(dir, "podcasts-pending.json").length() > 2 ||
             // Songs whose index was lost (only the older copy, or none, could be read) are downloads too.
-            File(dir, "audio").list()?.isNotEmpty() == true || File(dir, "recovered").exists()
+            File(dir, "audio").list()?.isNotEmpty() == true || File(dir, "recovered").exists() ||
+            // Songs of this account waiting in the trash can still be put back.
+            File(dir, "trash/index.json").length() > 2
 
     /** Running downloads stop; the queues on disk are kept as they were, so they resume with their account. */
     private suspend fun stopDownloads(dir: File) {

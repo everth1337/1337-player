@@ -289,7 +289,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             bridge.events.collect { (type, payload) ->
                 when (type) {
                     "state" -> onState(playerState(payload))
-                    "queue" -> queue(payload)?.let { q -> _queue.value = q.copy(nextUp = q.nextUp.filter { it.kind != ItemKind.AD }) }
+                    "queue" -> queue(payload)?.takeUnless { parked != null && !parkedSeen && it.queued.isEmpty() && it.nextUp.isEmpty() }?.let { q -> _queue.value = q.copy(nextUp = q.nextUp.filter { it.kind != ItemKind.AD }) }
                     "refused" -> onRefused(
                         late = ((payload as? JsonObject)?.get("late") as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull == true,
                         kind = ((payload as? JsonObject)?.get("kind") as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull,
@@ -367,6 +367,55 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     @Volatile private var ownReload = false
     /** What was playing when the page went away; null when nothing was. */
     @Volatile private var playingAtLoss: PlayerState? = null
+
+    /** Asked before music is started without a tap (a page back after a reload), with the reason; set by the app. */
+    @Volatile var mayStart: (String) -> Boolean = { true }
+
+    /** The paused song the app put the page to sleep on ([park]), and whether the new page has shown it since. */
+    @Volatile private var parked: PlayerState? = null
+    @Volatile private var parkedSeen = false
+    @Volatile private var parkedNextUp: List<NowPlaying>? = null
+
+    /**
+     * The app is about to put the page away, nothing playing on it: the paused song is remembered
+     * with its list and place, so a play later goes on from it even when the new page comes up
+     * empty. Whatever would have started by itself on the new page is dropped.
+     */
+    fun park() {
+        val now = System.currentTimeMillis()
+        parked = (lastTrackState ?: _state.value)?.takeIf { it.item != null && it.isPaused && !remoteActive && !mirroring }
+            ?.let { it.copy(positionMs = it.positionAt(now), timestampMs = now) }
+        parkedSeen = false
+        parkedNextUp = _queue.value?.nextUp
+        pausedByUser = true
+        playingAtLoss = null
+        pickAfterReload = null
+        pickBeforeAd = null
+        intent = null
+        fadeBack?.cancel()
+        fadeBackTo = null
+    }
+
+    /** The song the page was put to sleep on, once: null when there is none or the page shows it again by itself. */
+    private fun takeParked(): PlayerState? {
+        val p = parked
+        parked = null
+        return p?.takeIf { !parkedSeen }
+    }
+
+    /** The user's play on a page that woke up empty: [p] goes on where it was paused, in its list. */
+    private suspend fun playParked(p: PlayerState, positionMs: Long = p.positionMs) {
+        pausedByUser = false
+        bridge.logger?.invoke("the page woke up empty: ${p.item?.name} goes on from ${positionMs / 1000} s")
+        _state.value = null
+        // Not in the caller's time: its tries go on when a slow page takes longer than one command may.
+        scope.launch {
+            runCatching {
+                awaitDeviceJoined()
+                resumeAfterReload(p.copy(isPaused = false, positionMs = positionMs, timestampMs = System.currentTimeMillis()))
+            }.onFailure { bridge.logger?.invoke("the song did not go on: ${it.message}") }
+        }.join()
+    }
     /** The last state with a song, and when the page stopped reporting it (a null state). */
     @Volatile private var lastSong: PlayerState? = null
     @Volatile private var lastSongUntil = 0L
@@ -512,7 +561,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      */
     private suspend fun playWhenJoined(p: Triple<Uri, Uri?, Long>, movedAt: Long) {
         val device = app.myspoti.spotify.bridge.PageDevice
-        fun ours() = userMoveAt == movedAt && lastPlay?.third == p.third && !pausedByUser
+        fun ours() = userMoveAt == movedAt && lastPlay?.third == p.third && !pausedByUser && mayStart("the page's device joined")
         fun heard() = _state.value?.let { it.item != null && !it.isPaused } == true && lastMedia?.paused == false
         var joined = withTimeoutOrNull(UNJOINED_WAIT_MS) { device.joined.first { it } } != null
         if (!ours() || heard()) return
@@ -604,6 +653,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      */
     private suspend fun resumeAfterReload(lost: PlayerState, nextUp: List<NowPlaying>? = null) {
         if (licenceRefusedHold) { bridge.logger?.invoke("page back after a reload: nothing resumed, Spotify refuses this account's licences"); return }
+        if (!mayStart("the page is back after a reload")) return
         // Skipped during the reload: that song, not the one that played before it.
         if (liveIntent() != null) {
             val seq = stateSeq
@@ -1462,6 +1512,15 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     private fun onState(s: PlayerState?) {
         stateSeq++
+        // Woken up: a page with nothing on it does not take the paused song off the screens.
+        parked?.let { p ->
+            val item = s?.item
+            when {
+                item == null -> return
+                !s.isPaused || item.uri != p.item?.uri -> { parked = null; parkedNextUp = null }
+                else -> parkedSeen = true
+            }
+        }
         // Another song than the one a crossfade is fading out: the ramp up, at once (the
         // watcher's next tick would leave the new song's first second at the faded level).
         if (crossfadeArmed) {
@@ -1932,6 +1991,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      */
     override suspend fun play(contextUri: Uri, trackUri: Uri?, index: Int?, positionMs: Long?, order: List<Uri>?) {
         userPlays()
+        parked = null
         playAsked(contextUri, trackUri, index, positionMs, order, origin = if (mirroring) "mirror" else "user")
     }
 
@@ -2133,6 +2193,16 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 return
             }
         }
+        val asleepOn = parked
+        val empty = takeParked()
+        if (empty != null) { playParked(empty); return }
+        if (asleepOn != null) {
+            // The page woke up on the same song, at the place its server kept: put back where it was paused.
+            val at = _state.value?.positionMs ?: 0L
+            resumePage()
+            if (kotlin.math.abs(at - asleepOn.positionMs) > 5_000) seek(asleepOn.positionMs)
+            return
+        }
         if (onward != null && !_adPlaying.value && _state.value?.item == null && liveIntent() == null) {
             pausedByUser = false
             bridge.logger?.invoke("resume after an ad got past while paused: playing on from ${onward.item?.name}")
@@ -2189,7 +2259,16 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             try { delay(RISE_WAIT_MS + RISE_MS + 200) } finally { fadeBackTo = null }
         }
     }
-    override suspend fun seek(positionMs: Long) { endCrossfade(restore = true); command("player.seek", buildJsonObject { put("positionMs", positionMs) }) }
+    override suspend fun seek(positionMs: Long) {
+        // The page is asleep, or woke up empty: the place is kept for the play to come.
+        parked?.takeIf { !parkedSeen }?.let { p ->
+            val moved = p.copy(positionMs = positionMs, timestampMs = System.currentTimeMillis())
+            parked = moved
+            _state.value = moved
+            return
+        }
+        endCrossfade(restore = true); command("player.seek", buildJsonObject { put("positionMs", positionMs) })
+    }
     override suspend fun next() {
         pausedByUser = false
         pickBeforeAd = null
@@ -2197,7 +2276,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         userMoveAt = System.currentTimeMillis()
         userPlays()
         adRestore?.cancel()
+        val empty = takeParked()
         if (skipsHeld) { stepIntent(1); return }
+        if (empty != null) { playOnNewPage { playOn(empty, parkedNextUp) }; return }
         // An ad is due right after this song: Spotify sends its skip to the ad too, and a page that
         // steps onto an ad that way stays on it (its audio refused). Going to the next song by name
         // gets past it within a second (measured 20/10, desktop), as at the end of the song.
@@ -2255,7 +2336,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         userMoveAt = System.currentTimeMillis()
         userPlays()
         adRestore?.cancel()
+        val empty = takeParked()
         if (skipsHeld) { stepIntent(-1); return }
+        if (empty != null) { playParked(empty, 0L); return }
         intent = null
         // Spotify points skip_prev of a song with an ad due at the ad as well (measured 21/10), so
         // a step back would land on the ad: the song starts over, the ad stays due for its end.
@@ -2415,7 +2498,10 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         pickBeforeAd = null
         pickAfterReload = null
         val base = lastWithSong()
+        val empty = takeParked()
         if (skipsHeld) { setIntent(base?.contextUri, item, base?.item?.uri); return }
+        // The row of a queue the new page does not have: played by name, in the list it came from.
+        if (empty != null) { playOnNewPage { playNow(empty.contextUri ?: item.uri, trackUri = item.uri.takeIf { empty.contextUri != null }, origin = "a queue row after the page slept") }; return }
         if (base?.item?.kind != ItemKind.AD) intent = Intent(base?.contextUri, item, base?.item?.uri, System.currentTimeMillis())
         runCatching { withFade { command("queue.skipTo", ref(item)) } }.onFailure { e ->
             if (!heldError(e, base?.restrictions?.canSkipNext != false)) throw e

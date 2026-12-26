@@ -125,6 +125,20 @@ object RadioFavoritesStore {
         }
     }
 
+    fun export(): String = synchronized(lock) { write() }
+
+    /** Adds the stations of a backup that are not favorites here; saved when this returns. */
+    fun merge(text: String) {
+        awaitWrites()
+        synchronized(lock) {
+            val here = favorites.toMap()
+            require(read(text)) { "another version" }
+            favorites.putAll(here)
+            save()
+        }
+        awaitWrites()
+    }
+
     private fun favoriteJson(fav: RadioFavorite) = fav.station.let { s ->
         JSONObject()
             .put("uuid", s.stationUuid).put("name", s.name).put("url", s.streamUrl).put("homepage", s.homepage)

@@ -10,7 +10,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -122,6 +121,7 @@ internal fun ExtensionPageBody(id: String, loaded: Result<PageContent?>?, hosts:
                     factory = { ctx ->
                         WebView(ctx).apply {
                             web[0] = this
+                            app.myspoti.host.android.OtherPages.watch(this)
                             settings.javaScriptEnabled = true
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
@@ -162,7 +162,7 @@ private class PageBridge(private val id: String) {
 }
 
 /** No navigation; every load checked by [PageNetwork] and fetched here, without cookies. */
-private class SandboxClient(private val hosts: List<String>, private val network: Boolean, private val any: Boolean) : WebViewClient() {
+private class SandboxClient(private val hosts: List<String>, private val network: Boolean, private val any: Boolean) : app.myspoti.host.android.OtherPages.Client() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

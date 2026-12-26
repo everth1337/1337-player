@@ -132,6 +132,18 @@ object OfflineCollections {
         return true
     }
 
+    /**
+     * Puts songs of the trash back on the phone, as songs downloaded on their own: no list sync takes
+     * them off again. Returns how many are back. Blocks (moves files).
+     */
+    fun restore(trackIds: Collection<String>): Int {
+        val back = OfflineStore.restore(trackIds)
+        if (back.isEmpty()) return 0
+        synchronized(lock) { singles += back }
+        save()
+        return back.size
+    }
+
     /** Download a list as a whole, and keep it in step from now on. */
     fun download(page: ContextPageModel, quality: com.music.spotui.data.preferences.DownloadQuality? = null) {
         // An episode in a list is not a track: it stays out of the collection, and the
@@ -189,7 +201,8 @@ object OfflineCollections {
                 !OfflineDownloader.recentlyUnavailable(it.spotifyTrackId)
         }
         if (missing.isNotEmpty()) OfflineDownloader.enqueue(missing, com.music.spotui.data.preferences.DownloadQuality.saved(c.quality), auto = true)
-        if (!held) OfflineDownloader.removeMany(gone.filterNot { isKept(it) || isEpisodeKey(it) })
+        // Taken off by the app, not by the user: they wait in the trash a few days (OfflineStore.trash).
+        if (!held) OfflineDownloader.removeMany(gone.filterNot { isKept(it) || isEpisodeKey(it) }, toTrash = true)
         if (missing.isNotEmpty() || gone.isNotEmpty()) Log.i(TAG, "${page.name}: +${missing.size} -${gone.size}")
     }
 
@@ -214,6 +227,7 @@ object OfflineCollections {
     fun refreshAll(context: Context, force: Boolean = false) {
         scope.launch {
             delay(15_000)
+            OfflineStore.purgeTrash()
             if (!OfflineStore.isOnline(context)) return@launch
             // On mobile data the lists are not even read: the sync waits for Wi-Fi.
             if (com.music.spotui.data.DataSaver.metered) { waitForWifi(); return@launch }

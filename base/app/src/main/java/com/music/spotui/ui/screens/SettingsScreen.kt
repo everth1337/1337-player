@@ -495,6 +495,8 @@ fun SettingsScreen(navController: NavController) {
                 Text(stringResource(R.string.diagnostic_export_title), color = AppText, fontSize = 16.sp)
                 Text(stringResource(R.string.diagnostic_export_detail), color = AppMuted, fontSize = 12.sp)
             }
+            val crashes = com.music.spotui.ui.components.rememberCrashJournalRow()
+            TextRow(stringResource(R.string.crash_journal_title), crashes.detail, enabled = crashes.open != null) { crashes.open?.invoke() }
             }
             if (tab == 6) {
             // The Spotify accounts kept on the phone: switch, add, remove; and signing this one out.
@@ -979,6 +981,20 @@ private fun StorageRows() {
             usage?.let { stringResource(R.string.settings_storage_clear_cache_detail, android.text.format.Formatter.formatShortFileSize(ctx, it.caches)) }.orEmpty(),
             color = AppMuted, fontSize = 12.sp,
         )
+    }
+    val backup = com.music.spotui.ui.components.rememberBackupActions()
+    TextRow(stringResource(R.string.backup_save_title), stringResource(R.string.backup_save_detail), enabled = !backup.busy, onClick = backup.save)
+    TextRow(stringResource(R.string.backup_restore_title), stringResource(R.string.backup_restore_detail), enabled = !backup.busy, onClick = backup.restore)
+}
+
+/** A row that does something when tapped: its name and what it does. */
+@Composable
+private fun TextRow(title: String, detail: String, enabled: Boolean = true, onClick: () -> Unit) {
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        Text(title, color = AppText, fontSize = 16.sp)
+        Text(detail, color = AppMuted, fontSize = 12.sp)
     }
 }
 

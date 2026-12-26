@@ -139,6 +139,21 @@ fun DownloadsScreen(navController: NavController) {
             context = title, contextUri = TrackOrder.DOWNLOADS, includeSpotifyQueue = false)
     }
 
+    val trashTitle = com.music.spotui.ui.components.trashCardTitle()
+    var showTrash by rememberSaveable { mutableStateOf(false) }
+    if (showTrash) com.music.spotui.ui.components.TrashDialog(onDismiss = { showTrash = false })
+    @Composable fun TrashCard() {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(8.dp)).background(tone(0xFF2A2A2A))
+                .pressable(0.98f) { showTrash = true }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(trashTitle.orEmpty(), color = AppText, fontSize = 14.sp)
+            Text(stringResource(R.string.trash_card_detail), color = AppMuted, fontSize = 12.sp)
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(AppBackground)) {
         if (tracks.isEmpty() && waiting.isEmpty()) Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -150,6 +165,7 @@ fun DownloadsScreen(navController: NavController) {
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp))
             Text(stringResource(R.string.downloads_empty_subtitle), color = AppMuted, fontSize = 14.sp,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+            if (trashTitle != null) { Spacer(Modifier.height(16.dp)); TrashCard() }
         } else LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Column(
@@ -291,6 +307,7 @@ fun DownloadsScreen(navController: NavController) {
                         modifier = Modifier.size(24.dp).pressable(0.96f) { OfflineDownloader.cancel(r.trackId) })
                 }
             }
+            if (trashTitle != null) item(key = "downloads:trash") { TrashCard() }
             if (lists.isNotEmpty()) item(key = "lists_title") {
                 androidx.compose.material3.TextButton(onClick = { showLists = !showLists }, modifier = Modifier.padding(horizontal = 16.dp)) {
                     Text(stringResource(R.string.downloads_lists))
