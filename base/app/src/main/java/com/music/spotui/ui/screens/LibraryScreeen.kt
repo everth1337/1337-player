@@ -284,7 +284,10 @@ fun LibraryScreen(navController: NavController) {
         }
         val refreshing by libraryViewModel.refreshing.collectAsState()
         when (entries) {
-            is Response.Loading -> LibrarySkeleton(PaddingValues(0.dp))
+            // Nothing kept from the last time: the phone's own rows are there at once, offline they are all there is.
+            is Response.Loading -> LibrarySkeleton(PaddingValues(0.dp),
+                own = if (searchQuery.isBlank() && (chip == com.music.spotui.data.local.LibraryChip.ALL || chip == com.music.spotui.data.local.LibraryChip.SONGS)) phoneRows() else emptyList(),
+            ) { openLibraryEntry(it, navController) }
             // Offline / error: the pinned folders (Local Files, Downloaded) stay reachable.
             else -> androidx.compose.material3.pulltorefresh.PullToRefreshBox(
                 isRefreshing = refreshing,
@@ -862,8 +865,20 @@ private fun LibraryNote(text: String, onRetry: (() -> Unit)?) {
     }
 }
 
+/** The rows of this phone, whatever the network: Local Files, and Downloaded once something was. */
 @Composable
-private fun LibrarySkeleton(padding: PaddingValues) {
+private fun phoneRows(): List<LibraryEntry> {
+    // Their covers are drawn by id (see LibraryEntryCover).
+    val local = LibraryEntry(Api.HomeCache.LOCAL_FILES_ID, stringResource(R.string.local_files_title), subtitle = "", coverUri = "", isPlaylist = true)
+    val downloads = LibraryEntry(Api.HomeCache.DOWNLOADS_ID, stringResource(R.string.collection_downloaded), subtitle = "", coverUri = "", isPlaylist = true)
+    val hasDownloads = com.music.spotui.data.offline.OfflineStore.tracks.isNotEmpty() ||
+        com.music.spotui.data.offline.OfflineDownloader.requests.isNotEmpty()
+    return if (hasDownloads) listOf(local, downloads) else listOf(local)
+}
+
+/** The library while it loads, under the rows already known ([own]). */
+@Composable
+private fun LibrarySkeleton(padding: PaddingValues, own: List<LibraryEntry> = emptyList(), onOpen: (LibraryEntry) -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -871,6 +886,16 @@ private fun LibrarySkeleton(padding: PaddingValues) {
             .background(com.music.spotui.ui.theme.AppBackground)
     ) {
         Spacer(modifier = Modifier.height(10.dp))
+        own.forEach { entry ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.pressable(0.96f) { onOpen(entry) }.fillMaxWidth().padding(20.dp, 6.dp),
+            ) {
+                LibraryEntryCover(entry, Modifier.size(55.dp).clip(RoundedCornerShape(6.dp)))
+                Text(text = entry.name, color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 12.dp))
+            }
+        }
         repeat(8) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

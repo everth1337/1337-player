@@ -116,7 +116,8 @@ fun ImmersiveRecentlyPlayedScreen(navController: NavController) {
     var failure by remember { mutableStateOf<String?>(null) }
     // The list holds thousands of rows: the next pages load as the end comes into view.
     var nextOffset by remember { mutableStateOf<Int?>(null) }
-    var loadingMore by remember { mutableStateOf(false) }
+    // A next page that did not come: asked for again only on the user's word, not in a loop.
+    var moreFailed by remember { mutableStateOf(false) }
     // The pill and the unfolded contexts survive a recreation; the loaded entries load again.
     var podcasts by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable(
@@ -142,16 +143,19 @@ fun ImmersiveRecentlyPlayedScreen(navController: NavController) {
             last >= listState.layoutInfo.totalItemsCount - 5
         }
     }
-    LaunchedEffect(atEnd, nextOffset) {
+    // One page at a time: a change of these keys ends the request before it asks again.
+    LaunchedEffect(atEnd, nextOffset, moreFailed) {
         val offset = nextOffset ?: return@LaunchedEffect
-        if (!atEnd || loadingMore) return@LaunchedEffect
-        loadingMore = true
+        if (!atEnd || moreFailed) return@LaunchedEffect
         runCatching { MyspotiRuntime.api.recents.recentEntries(offset, PAGE) }
             .onSuccess { page ->
                 entries = entries.orEmpty() + page.items
                 nextOffset = page.nextOffset
             }
-        loadingMore = false
+            .onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                moreFailed = true
+            }
     }
 
     // Grouping runs on the raw rows, then the pill drops what the tab does not show: a heading
@@ -186,6 +190,10 @@ fun ImmersiveRecentlyPlayedScreen(navController: NavController) {
                     )
                 }
                 entries == null -> immersiveSongListSkeleton(count = 10, keyPrefix = "skeleton:recents")
+                // Nothing of this pill in the pages read so far: only the end of the history says "empty".
+                // Few rows, so that the end of the list is in view on any screen and the next page is asked for.
+                sections.isEmpty() && nextOffset != null && !moreFailed -> immersiveSongListSkeleton(count = 3, keyPrefix = "skeleton:recents")
+                sections.isEmpty() && nextOffset != null -> item(key = "recents:more-failed") { MoreFailed { moreFailed = false } }
                 sections.isEmpty() -> item(key = "recents:empty") {
                     ImmersiveMessageState(stringResource(R.string.recently_played_empty))
                 }
@@ -232,7 +240,8 @@ fun ImmersiveRecentlyPlayedScreen(navController: NavController) {
                             }
                         }
                     }
-                    if (nextOffset != null) item(key = "recents:more") { ImmersiveSongRowSkeleton(index = 1) }
+                    if (nextOffset != null && moreFailed) item(key = "recents:more-failed") { MoreFailed { moreFailed = false } }
+                    else if (nextOffset != null) item(key = "recents:more") { ImmersiveSongRowSkeleton(index = 1) }
                 }
             }
         }
@@ -240,6 +249,11 @@ fun ImmersiveRecentlyPlayedScreen(navController: NavController) {
         ImmersiveTopBar(title = title, listState = listState, onBack = { navController.popBackStackSafely() })
     }
 }
+
+/** The next page of the history did not come: said at its place, with "Try again". */
+@Composable
+private fun MoreFailed(onRetry: () -> Unit) =
+    ImmersiveMessageState(stringResource(R.string.page_load_failed), actionLabel = stringResource(R.string.home_retry), onAction = onRetry)
 
 /**
  * One context of the list: its cover, its count, its type and creators, and the round chevron

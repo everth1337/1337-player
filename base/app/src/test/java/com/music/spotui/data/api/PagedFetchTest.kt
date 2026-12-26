@@ -37,4 +37,14 @@ class PagedFetchTest {
         val all = PagedFetch.inOrder(page(0, 50, 120), total = 1000, pageSize = 50, fetch = { o -> page(o, 50, 120) })
         assertEquals((0 until 120).toList(), all)
     }
+
+    /** A song Spotify no longer names is left out of its page: the pages after it are still read, none twice. */
+    @Test fun aRowLeftOutOfAPageDoesNotEndTheList() = runBlocking {
+        val total = 230; val left = setOf(7, 120)
+        val asked = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val all = PagedFetch.inOrder(page(0, 50, total) - left, total, 50, firstIsAll = false,
+            fetch = { o -> asked += o; page(o, 50, total) - left })
+        assertEquals((0 until total).toList() - left, all)
+        assertEquals(listOf(50, 100, 150, 200), asked.sorted())
+    }
 }

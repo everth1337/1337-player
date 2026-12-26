@@ -362,6 +362,25 @@ object OfflineDownloader {
         scope.launch { OfflineStore.remove(trackId) }
     }
 
+    /**
+     * [remove] for many songs at once (a downloaded list taken off the phone): the queue and the
+     * index are each written once. One song at a time, a list of 1,000 rewrote both files 1,000 times.
+     */
+    fun removeMany(trackIds: Collection<String>) {
+        if (trackIds.isEmpty()) return
+        val ids = trackIds.toSet()
+        val queued = synchronized(pending) { ids.count { pending.remove(it) != null } > 0 }
+        for (id in ids) {
+            running.remove(id)?.let { discarded.add(id); it.cancel() }
+            OfflineStore.status.remove(id)
+            requests.remove(id)
+        }
+        scope.launch {
+            if (queued) synchronized(pending) { savePending() }
+            OfflineStore.removeMany(ids)
+        }
+    }
+
     fun removeAll() {
         val ids = synchronized(pending) { pending.keys.toList().also { pending.clear(); savePending() } }
         // Marked before the cancel: a running song is still in `pending`, so the loop below takes

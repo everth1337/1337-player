@@ -133,6 +133,8 @@ class SpotifyLibrary(private val bridge: Bridge, private val gql: Gql) : Library
 
     override suspend fun likedTracks(offset: Int, limit: Int): Page<SavedTrack> {
         val page = gql.query("fetchLibraryTracks", vars("offset" to offset, "limit" to limit)).at("data.me.library.tracks")
+        // An answer without its songs is a failure, not an empty Liked Songs.
+        if (page.at("items") == null) throw GqlException("fetchLibraryTracks", "no items")
         val rows = page.list("items")
         val items = rows.mapNotNull { row ->
             val data = row.at("track.data")
@@ -210,7 +212,8 @@ class SpotifyPlaylists(private val gql: Gql, private val bridge: Bridge, private
         val p = gql.query("fetchPlaylistContents", vars(
             "uri" to uri, "offset" to offset, "limit" to limit, "includeEpisodeContentRatingsV2" to true,
         )).entity("data.playlistV2", "fetchPlaylistContents")
-        val content = p.at("content")
+        // An answer without its songs is a failure, not an empty playlist.
+        val content = p.at("content")?.takeIf { it.at("items") != null } ?: throw GqlException("fetchPlaylistContents", "no content")
         val items = content.list("items").mapNotNull { playlistItem(it.at("itemV2.data"), it.str("uid"))?.copy(addedAt = it.str("addedAt.isoString")) }
         val total = content.int("totalCount") ?: items.size
         return Page(items, offset, total, (offset + limit).takeIf { it < total })

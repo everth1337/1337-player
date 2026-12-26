@@ -112,7 +112,7 @@ object AutoBrowser {
                     browsable(if (wantPlaylists) "pl:${e.spotifyId}" else "al:${e.spotifyId}", e.name, art(e.coverUri), subtitle = e.subtitle)
                 }
             }
-            parentId == "artists" -> Graph.api.getFollowedArtists().filter { it.id.isNotBlank() }.take(MAX_ITEMS).map { a ->
+            parentId == "artists" -> Graph.api.getFollowedArtists().orEmpty().filter { it.id.isNotBlank() }.take(MAX_ITEMS).map { a ->
                 browsable("ar:${a.id}|${a.name}", a.name, art(a.coverUri))
             }
             parentId == "podcasts" -> podcastsTab(context)

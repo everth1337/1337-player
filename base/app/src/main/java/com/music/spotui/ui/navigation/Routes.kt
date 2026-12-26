@@ -85,9 +85,10 @@ fun episodeRoute(id: String, name: String = ""): String =
  * Builds an artist route. When the exact Spotify artist id is known it is
  * carried along so the artist page opens the exact artist instead of
  * re-resolving the name via a fuzzy search ("RAM" must not open "Rammstein").
+ * A blank name would match no route at all (a crash), as for [albumRoute].
  */
 fun artistRoute(name: String, id: String = ""): String {
-    val base = "${Routes.Artist.route}/${android.net.Uri.encode(name)}"
+    val base = "${Routes.Artist.route}/${android.net.Uri.encode(name.ifBlank { "artist" })}"
     return if (id.isBlank()) base
     else "$base?id=${android.net.Uri.encode(id)}"
 }

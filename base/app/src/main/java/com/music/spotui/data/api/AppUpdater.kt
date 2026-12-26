@@ -11,6 +11,7 @@ import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -58,8 +59,11 @@ object AppUpdater {
         // A double tap, or a tap and the return from the permission page in the same moment: one
         // run only (the second used to delete the file the first one was writing).
         if (!updating.compareAndSet(false, true)) return
-        try { updateOnce(context, release) } finally { updating.set(false) }
+        // Not in the screen's own scope: turning the phone, or a theme change, cancelled the download.
+        scope.launch { try { updateOnce(context.applicationContext, release) } finally { updating.set(false) } }.join()
     }
+
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
 
     private val updating = java.util.concurrent.atomic.AtomicBoolean(false)
 

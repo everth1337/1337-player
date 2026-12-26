@@ -474,7 +474,11 @@ private fun ImmersiveContextContent(navController: NavController, vm: ContextVie
         if (finding) {
             listState.animateScrollToItem(FIND_ITEM_INDEX, -findStop)
             runCatching { findFocus.requestFocus() }
-        } else { find = ""; restartLiked = p.type == "liked" }
+        } else if (find.isNotEmpty()) {
+            // Only a search really left changes the list: this also runs as the page opens, where
+            // it made the Liked Songs playing show Play and start over.
+            find = ""; restartLiked = p.type == "liked"
+        }
     }
 
     val refreshing by vm.refreshing

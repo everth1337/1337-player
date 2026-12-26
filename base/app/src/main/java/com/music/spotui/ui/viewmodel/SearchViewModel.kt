@@ -2,8 +2,7 @@ package com.music.spotui.ui.viewmodel
 
 import com.music.spotui.di.Graph
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.music.spotui.data.api.Response
@@ -18,7 +17,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-class SearchViewModel constructor(private val repository: AppRepository = Graph.repository, private val currentSongState: CurrentSongState = Graph.currentSongState) : ViewModel() {
+/** The default factory looks for a constructor taking the [SavedStateHandle] alone: @JvmOverloads makes it. */
+class SearchViewModel @JvmOverloads constructor(
+    private val saved: SavedStateHandle = SavedStateHandle(),
+    private val repository: AppRepository = Graph.repository,
+    private val currentSongState: CurrentSongState = Graph.currentSongState,
+) : ViewModel() {
 
     private val _songs : MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Loading())
     val songs : StateFlow<Response<List<SongsModel>>> = _songs
@@ -37,9 +41,18 @@ class SearchViewModel constructor(private val repository: AppRepository = Graph.
 
     private var searchJob: Job? = null
 
-    /** What is typed and the chip picked: kept here so they are still there back from a result. */
-    var query by androidx.compose.runtime.mutableStateOf("")
-    var filter by androidx.compose.runtime.mutableStateOf(com.music.spotui.ui.screens.SearchFilter.Top)
+    // What is typed and the chip picked: kept here so they are still there back from a result, and
+    // saved with the screen, so they are there too once Android has closed the app in the background.
+    private val typed = androidx.compose.runtime.mutableStateOf(saved.get<String>(QUERY).orEmpty())
+    var query: String
+        get() = typed.value
+        set(value) { typed.value = value; saved[QUERY] = value }
+    private val picked = androidx.compose.runtime.mutableStateOf(
+        com.music.spotui.ui.screens.SearchFilter.entries.firstOrNull { it.name == saved.get<String>(FILTER) } ?: com.music.spotui.ui.screens.SearchFilter.Top,
+    )
+    var filter: com.music.spotui.ui.screens.SearchFilter
+        get() = picked.value
+        set(value) { picked.value = value; saved[FILTER] = value.name }
 
     /** Runs the last search again (after an error). */
     fun retry() = search(query)
@@ -48,6 +61,8 @@ class SearchViewModel constructor(private val repository: AppRepository = Graph.
         // Start empty — results come from live searches, not the rate-limited
         // personalized top-tracks feed (which returned 429 and blanked the screen).
         _songs.value = Response.Success(emptyList())
+        // Back after the app was closed: the results are not saved, the search runs again.
+        if (query.isNotBlank()) { _results.value = Response.Loading(); search(query) }
     }
 
     fun updateQueue(songs: List<SongsModel>) = currentSongState.updateQueue(songs)
@@ -105,6 +120,11 @@ class SearchViewModel constructor(private val repository: AppRepository = Graph.
             // Only a search that ran to its end (not one cut by the next letter, nor an error) is remembered.
             last?.let { RecentSearches.put(query, it) }
         }
+    }
+
+    private companion object {
+        const val QUERY = "query"
+        const val FILTER = "filter"
     }
 
     /** The last searches by their text, for a few minutes; shared by every instance. */

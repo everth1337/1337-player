@@ -30,7 +30,26 @@ data class OfflineCollection(
     val syncedAt: Long,
     /** The quality chosen when the list was first downloaded; its new songs follow it. */
     val quality: String = "",
+    /** When Spotify first showed most of the list gone (see [ShrinkGuard]); 0 when it did not. */
+    val shrunkAt: Long = 0L,
 )
+
+/**
+ * A list that suddenly lost most of its songs is more often a bad answer than a cleaned list: its
+ * downloads are only deleted once Spotify still says so [CONFIRM_MS] later. Everyday changes
+ * (a few songs removed, a small list emptied by hand song by song) are followed at once.
+ */
+internal object ShrinkGuard {
+    const val CONFIRM_MS = 3_600_000L
+    private const val FEW = 20
+
+    fun suspicious(kept: Int, gone: Int): Boolean =
+        gone > 0 && (gone == kept && kept > 1 || gone > FEW && gone > kept / 2)
+
+    /** Whether the deletion waits, [shrunkAt] being when the loss was first seen (0: just now). */
+    fun holds(kept: Int, gone: Int, shrunkAt: Long, now: Long): Boolean =
+        suspicious(kept, gone) && (shrunkAt <= 0L || now < shrunkAt || now - shrunkAt < CONFIRM_MS)
+}
 
 /**
  * Lists downloaded as a whole stay in step with Spotify, like the official app: songs
@@ -131,7 +150,7 @@ object OfflineCollections {
         val c = collections.remove(uri) ?: return
         save()
         com.music.spotui.data.api.ScreenCache.dropOfflinePage(uri.substringAfterLast(':'))
-        c.trackIds.filterNot { isKept(it) }.forEach { OfflineDownloader.remove(it) }
+        OfflineDownloader.removeMany(c.trackIds.filterNot { isKept(it) })
     }
 
     fun removeAll() {
@@ -146,15 +165,22 @@ object OfflineCollections {
      */
     fun sync(page: ContextPageModel) {
         val c = collections[page.uri] ?: return
-        if (!page.complete) return
+        if (!page.complete || page.partial) return
         // Episodes are never part of a downloaded list: they have their own queue and their
         // downloaded copies are kept by their own key, not by the list that shows them.
         val songs = page.tracks.filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }
         val ids = songs.map { it.spotifyTrackId }.toSet()
         val gone = c.trackIds - ids
-        collections[page.uri] = c.copy(name = page.name, trackIds = ids, syncedAt = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        // Compared with what the list held, less what is gone already (removed by hand).
+        val held = ShrinkGuard.holds(c.trackIds.size, gone.size, c.shrunkAt, now)
+        collections[page.uri] = c.copy(
+            name = page.name, trackIds = if (held) c.trackIds + ids else ids, syncedAt = now,
+            shrunkAt = if (!held) 0L else c.shrunkAt.takeIf { it in 1..now } ?: now,
+        )
         save()
-        keepPage(page)
+        if (held) app.myspoti.host.android.Logbook.log("offline: a list lost ${gone.size} of ${c.trackIds.size} songs at once: their downloads stay until Spotify confirms it")
+        else keepPage(page)
         // A song that failed (a source down, a network error) is tried again by the next sync; one in the
         // queue or one no source has is not (after a restart too, for a few days: OfflineDownloader.recentlyUnavailable).
         val missing = songs.filter {
@@ -163,13 +189,13 @@ object OfflineCollections {
                 !OfflineDownloader.recentlyUnavailable(it.spotifyTrackId)
         }
         if (missing.isNotEmpty()) OfflineDownloader.enqueue(missing, com.music.spotui.data.preferences.DownloadQuality.saved(c.quality), auto = true)
-        gone.filterNot { isKept(it) || isEpisodeKey(it) }.forEach { OfflineDownloader.remove(it) }
+        if (!held) OfflineDownloader.removeMany(gone.filterNot { isKept(it) || isEpisodeKey(it) })
         if (missing.isNotEmpty() || gone.isNotEmpty()) Log.i(TAG, "${page.name}: +${missing.size} -${gone.size}")
     }
 
     /** The list's page as it is now, for opening it offline ([offlinePage]). */
     private fun keepPage(page: ContextPageModel) {
-        if (page.complete) com.music.spotui.data.api.ScreenCache.offlinePage(page.uri.substringAfterLast(':')).write(page)
+        if (page.complete && !page.partial) com.music.spotui.data.api.ScreenCache.offlinePage(page.uri.substringAfterLast(':')).write(page)
     }
 
     /**
@@ -226,7 +252,7 @@ object OfflineCollections {
         val id = c.uri.substringAfterLast(":")
         val flow = when (c.type) {
             "album" -> api.getAlbumPage(id, stored = false)
-            "liked" -> api.getLikedPage()
+            "liked" -> api.getLikedPage(stored = false)
             else -> api.getPlaylistPage(id)
         }
         // A flow that ends without a complete page (the player never ready) is no page, not an error.
@@ -235,16 +261,18 @@ object OfflineCollections {
 
     private fun save() {
         if (!::file.isInitialized) return
-        val text = synchronized(lock) {
+        // Written under the lock as well: two saves at once could leave the older one on storage.
+        synchronized(lock) {
             val lists = JSONArray()
             collections.values.forEach { c ->
                 lists.put(JSONObject().put("uri", c.uri).put("type", c.type).put("name", c.name)
-                    .put("synced", c.syncedAt).put("tracks", JSONArray(c.trackIds.toList())).put("quality", c.quality))
+                    .put("synced", c.syncedAt).put("tracks", JSONArray(c.trackIds.toList())).put("quality", c.quality)
+                    .apply { if (c.shrunkAt > 0) put("shrunk", c.shrunkAt) })
             }
-            JSONObject().put("version", 1).put("lists", lists).put("singles", JSONArray(singles.toList())).toString()
+            val text = JSONObject().put("version", 1).put("lists", lists).put("singles", JSONArray(singles.toList())).toString()
+            runCatching { com.music.spotui.data.writeTextSafely(file, text) }
+                .onFailure { app.myspoti.host.android.Logbook.log("offline: downloaded lists not saved: ${it.message}") }
         }
-        runCatching { com.music.spotui.data.writeTextSafely(file, text) }
-            .onFailure { app.myspoti.host.android.Logbook.log("offline: downloaded lists not saved: ${it.message}") }
     }
 
     private fun read(text: String) {
@@ -255,7 +283,7 @@ object OfflineCollections {
             val tracks = c.optJSONArray("tracks") ?: JSONArray()
             collections[c.getString("uri")] = OfflineCollection(
                 c.getString("uri"), c.optString("type"), c.optString("name"),
-                (0 until tracks.length()).map { tracks.getString(it) }.toSet(), c.optLong("synced"), c.optString("quality"),
+                (0 until tracks.length()).map { tracks.getString(it) }.toSet(), c.optLong("synced"), c.optString("quality"), c.optLong("shrunk"),
             )
         }
         val s = o.optJSONArray("singles") ?: JSONArray()

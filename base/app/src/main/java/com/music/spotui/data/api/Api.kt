@@ -132,26 +132,39 @@ class Api constructor(
          * [head] (the newest liked songs, from Spotify) then the rest of [known] after them.
          * A song unliked inside the head's span is gone from it, so it goes from the list too.
          */
-        /** True when [head] ends inside [known] (or is the whole list), so [merge] loses nothing. */
-        fun reaches(head: List<SongsModel>, known: List<SongsModel>): Boolean {
-            if (head.size < 50) return true
+        /** True when [head] ends inside [known] (or is the [whole] list), so [merge] loses nothing. */
+        fun reaches(head: List<SongsModel>, known: List<SongsModel>, whole: Boolean = head.size < 50): Boolean {
+            if (whole) return true
+            if (head.isEmpty()) return false
             val last = head.last().spotifyTrackId
             return known.any { it.spotifyTrackId == last }
         }
 
-        fun merge(head: List<SongsModel>, known: List<SongsModel>): List<SongsModel> {
+        fun merge(head: List<SongsModel>, known: List<SongsModel>, whole: Boolean = head.size < 50): List<SongsModel> {
             val ids = head.mapTo(HashSet()) { it.spotifyTrackId }
             val lastHead = head.lastOrNull()?.spotifyTrackId
             // What came after the head's last song in the old list is older: kept as it was.
             val tailStart = known.indexOfFirst { it.spotifyTrackId == lastHead }.let { if (it < 0) known.size else it + 1 }
-            val tail = if (head.size < 50) emptyList() else known.drop(tailStart).filterNot { it.spotifyTrackId in ids }
+            val tail = if (whole) emptyList() else known.drop(tailStart).filterNot { it.spotifyTrackId in ids }
             return head + tail
         }
     }
 
-    /** True once the Web Player is signed in and ready (waits up to 30 s at startup). */
-    private suspend fun ready(): Boolean =
-        withTimeoutOrNull(30_000) { api.ready.first { it } } != null
+    /**
+     * True once the Web Player is signed in and ready (waits up to 30 s at startup). Still without
+     * any network after 3 s, it cannot get there: a page then says so instead of loading for 30.
+     */
+    private suspend fun ready(): Boolean {
+        suspend fun within(ms: Long) = withTimeoutOrNull(ms) { api.ready.first { it } } != null
+        return within(3_000) || (hasNetwork() && within(27_000))
+    }
+
+    /** Any network at all, as OfflineStore.isOnline sees it but without the data saver (which is a choice, not an outage). */
+    private fun hasNetwork(): Boolean {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return false
+        return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
     private suspend fun diskHome(): HomeFeedModel? =
         withContext(Dispatchers.IO) { ScreenCache.home.read() }?.also { HomeCache.home = it }
@@ -296,17 +309,25 @@ class Api constructor(
         }
     }
 
-    /** Artists the user follows (library "Artists" filter). */
-    suspend fun getFollowedArtists(): List<ArtistsModel> {
-        if (!ready()) return emptyList()
+    /**
+     * Artists the user follows (library "Artists" filter). Null when they could not be read to the
+     * end (no session, a page that failed): a part of the list must not replace the one already known.
+     */
+    suspend fun getFollowedArtists(): List<ArtistsModel>? {
+        if (!ready()) return null
         val out = ArrayList<ArtistsModel>()
         var offset = 0
         while (true) {
-            val page = runCatching { api.library.items(filter = LibraryFilter.ARTISTS, offset = offset, limit = 50) }.getOrNull() ?: break
+            val page = runCatching { api.library.items(filter = LibraryFilter.ARTISTS, offset = offset, limit = 50) }.getOrElse {
+                if (it is CancellationException) throw it
+                Log.e("Api", "getFollowedArtists failed at $offset", it)
+                return null
+            }
             page.items.filter { it.kind == MediaKind.ARTIST }.forEach { out += ArtistsModel(it.name, cover(it.images), it.uri.substringAfterLast(':')) }
             offset = page.nextOffset ?: break
         }
-        return out
+        // An artist on two pages (the list moved while it was read) is one row: the rows are keyed by it.
+        return out.distinctBy { it.id.ifBlank { it.name } }
     }
 
     /**
@@ -367,22 +388,29 @@ class Api constructor(
     /**
      * The episodes not played yet of the shows the user follows, newest first: the show page's own
      * episodes query, asked for the latest few of each show, four shows at a time. Kept for half
-     * an hour, so opening the screen again asks nothing.
+     * an hour, so opening the screen again asks nothing. Empty when they could not be read;
+     * [readNewEpisodes] tells that apart from nothing new.
      */
-    suspend fun getNewEpisodes(): List<SongsModel> {
-        if (!ready()) return emptyList()
-        newEpisodes?.let { (at, list) -> if (System.currentTimeMillis() - at < NEW_EPISODES_TTL_MS) return list }
-        val shows = getFollowedShows().filter { it.spotifyId.startsWith(SHOW_PREFIX) }.map { it.spotifyId.removePrefix(SHOW_PREFIX) }
+    suspend fun getNewEpisodes(): List<SongsModel> = readNewEpisodes().getOrDefault(emptyList())
+
+    /** [getNewEpisodes], failing when the followed shows, or the episodes of every one of them, could not be read. */
+    suspend fun readNewEpisodes(): Result<List<SongsModel>> {
+        if (!ready()) return Result.failure(IllegalStateException(notSignedIn()))
+        newEpisodes?.let { (at, list) -> if (System.currentTimeMillis() - at < NEW_EPISODES_TTL_MS) return Result.success(list) }
+        val shows = followedShows().getOrElse { return Result.failure(it) }
+            .filter { it.spotifyId.startsWith(SHOW_PREFIX) }.map { it.spotifyId.removePrefix(SHOW_PREFIX) }
         val gate = kotlinx.coroutines.sync.Semaphore(PLAYLIST_PARALLEL)
-        val found = coroutineScope {
+        val answers = coroutineScope {
             shows.map { id ->
-                async(Dispatchers.IO) { gate.withPermit { runCatching { api.podcasts.episodes("spotify:show:$id", 0, NEW_PER_SHOW).items }.getOrDefault(emptyList()) } }
-            }.map { it.await() }.flatten()
+                async(Dispatchers.IO) { gate.withPermit { runCatching { api.podcasts.episodes("spotify:show:$id", 0, NEW_PER_SHOW).items } } }
+            }.map { it.await() }
         }
-        val list = found.map(::episodeSong).filter { !it.played && it.releaseDate.isNotBlank() }
-            .sortedByDescending { it.releaseDate }.take(NEW_EPISODES_MAX)
-        if (list.isNotEmpty()) newEpisodes = System.currentTimeMillis() to list
-        return list
+        if (answers.isNotEmpty() && answers.all { it.isFailure }) return Result.failure(answers.first().exceptionOrNull()!!)
+        val list = answers.flatMap { it.getOrDefault(emptyList()) }.map(::episodeSong).filter { !it.played && it.releaseDate.isNotBlank() }
+            .distinctBy { it.url }.sortedByDescending { it.releaseDate }.take(NEW_EPISODES_MAX)
+        // With a show missing the list is shown, but asked for again the next time.
+        if (list.isNotEmpty() && answers.all { it.isSuccess }) newEpisodes = System.currentTimeMillis() to list
+        return Result.success(list)
     }
 
     /** [facet]: "" (all), "music-chip", "podcasts-chip", "audiobooks-chip", or a sub-chip Spotify sent (HomeSubChips). */
@@ -592,10 +620,11 @@ class Api constructor(
             .toSet()
     }
 
-    /** "Your Episodes": saved podcast episodes. */
-    suspend fun getSavedEpisodes(): List<SongsModel> {
-        if (!ready()) return emptyList()
-        return runCatching { api.podcasts.savedEpisodes(limit = 100).items.map(::episodeSong) }.getOrDefault(emptyList())
+    /** "Your Episodes": saved podcast episodes; failing when they could not be read, so the page does not say none is saved. */
+    suspend fun getSavedEpisodes(): Result<List<SongsModel>> {
+        if (!ready()) return Result.failure(IllegalStateException(notSignedIn()))
+        return runCatching { api.podcasts.savedEpisodes(limit = 100).items.map(::episodeSong).distinctBy { it.url } }
+            .onFailure { if (it is CancellationException) throw it }
     }
 
     /** Release date of a show's newest episode (one episode asked for), "" when unknown. */
@@ -805,9 +834,10 @@ class Api constructor(
      * Liked Songs as a page: cached list shown instantly, then refreshed. A list read in full less
      * than [LIKED_FULL_MS] ago only has its newest page read again (the hearts of this account
      * and a like or unlike anywhere else land there); after that, with no list on storage, or
-     * with [full] (a pull-to-refresh), every page is read.
+     * with [full] (a pull-to-refresh), every page is read. Without [stored] the copy known is not
+     * emitted (a sync that must see the list as it is now).
      */
-    suspend fun getLikedPage(full: Boolean = false): Flow<Response<ContextPageModel>> = flow {
+    suspend fun getLikedPage(full: Boolean = false, stored: Boolean = true): Flow<Response<ContextPageModel>> = flow {
         fun page(tracks: List<SongsModel>, complete: Boolean) = ContextPageModel(
             uri = "spotify:collection:tracks",
             type = "liked",
@@ -820,18 +850,19 @@ class Api constructor(
             complete = complete,
         )
         if (LikedCache.tracks == null) LikedCache.tracks = withContext(Dispatchers.IO) { ScreenCache.liked.read() }
-        LikedCache.tracks?.let { emit(Response.Success(page(it, true))) } ?: emit(Response.Loading())
+        LikedCache.tracks?.takeIf { stored }?.let { emit(Response.Success(page(it, true))) } ?: emit(Response.Loading())
         if (!ready()) { if (LikedCache.tracks == null) emit(Response.Error(notSignedIn())); return@flow }
         val known = LikedCache.tracks
         if (!full && known != null) {
             val at = withContext(Dispatchers.IO) { ScreenCache.likedFullAt() }
             if (at != null && System.currentTimeMillis() - at < LIKED_FULL_MS) {
-                val head = runCatching { likedHead() }.getOrElse { if (it is CancellationException) throw it; null }
+                val read = runCatching { likedHead() }.getOrElse { if (it is CancellationException) throw it; null }
                 // The list shown stays when Spotify cannot be reached.
-                if (head == null) return@flow
+                if (read == null) return@flow
+                val (head, whole) = read
                 // A head that does not reach the list known (more than a page of new likes) cannot be merged.
-                if (LikedCache.reaches(head, known)) {
-                    val merged = LikedCache.merge(head, known)
+                if (LikedCache.reaches(head, known, whole)) {
+                    val merged = LikedCache.merge(head, known, whole)
                     LikedCache.tracks = merged
                     ScreenCache.liked.write(merged)
                     SongPlayer.registerLikedSongs(merged.map { it.url })
@@ -863,8 +894,12 @@ class Api constructor(
      */
     suspend fun mergeLikedHead(): List<SongsModel>? = runCatching {
         if (!ready()) return null
-        val head = likedHead()
-        val merged = LikedCache.merge(head, LikedCache.tracks.orEmpty())
+        val (head, whole) = likedHead()
+        // Merged into nothing known, or into a list it does not reach, the newest page alone would
+        // be kept as the whole of Liked Songs: the next full read puts it right instead.
+        val known = LikedCache.tracks ?: if (whole) emptyList() else return null
+        if (!LikedCache.reaches(head, known, whole)) return null
+        val merged = LikedCache.merge(head, known, whole)
         LikedCache.tracks = merged
         withContext(Dispatchers.IO) { ScreenCache.liked.write(merged) }
         SongPlayer.registerLikedSongs(merged.map { it.url })
@@ -873,14 +908,16 @@ class Api constructor(
 
     private val LIKED_PAGE = 50
 
-    /** The newest Liked Songs: one page of 50. */
-    private suspend fun likedHead(): List<SongsModel> =
-        api.library.likedTracks(0, 50).items.map { songOf(it.track).copy(addedAt = it.addedAt.orEmpty()) }
+    /** The newest Liked Songs (one page of 50), and whether they are all of them. */
+    private suspend fun likedHead(): Pair<List<SongsModel>, Boolean> {
+        val p = api.library.likedTracks(0, LIKED_PAGE)
+        return p.items.map { songOf(it.track).copy(addedAt = it.addedAt.orEmpty()) } to (p.nextOffset == null)
+    }
 
     private suspend fun allLiked(onPage: suspend (List<SongsModel>) -> Unit): List<SongsModel> {
         fun songs(p: app.myspoti.api.Page<app.myspoti.api.SavedTrack>) = p.items.map { songOf(it.track).copy(addedAt = it.addedAt.orEmpty()) }
         val first = api.library.likedTracks(0, LIKED_PAGE)
-        return PagedFetch.inOrder(songs(first), first.total, LIKED_PAGE, fetch = { o -> songs(api.library.likedTracks(o, LIKED_PAGE)) }, onBatch = onPage)
+        return PagedFetch.inOrder(songs(first), first.total, LIKED_PAGE, firstIsAll = first.nextOffset == null, fetch = { o -> songs(api.library.likedTracks(o, LIKED_PAGE)) }, onBatch = onPage)
     }
 
     /**
@@ -912,7 +949,11 @@ class Api constructor(
                 }
                 a.await() to t.await()
             }
-        }.getOrElse { if (saved == null) emit(Response.Error(context.getString(R.string.album_not_found))); return@flow }
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            if (saved == null) emit(Response.Error(context.getString(notRead(it, R.string.album_not_found))))
+            return@flow
+        }
         val songs = tracks.map { songOf(it).copy(album = album.name, coverUri = cover(album.images), albumId = albumId) }
         SongPlayer.registerContext(songs.map { it.url }, uri)
         val type = context.getString(when (album.type) {
@@ -959,12 +1000,13 @@ class Api constructor(
         // The first songs are asked for together with the playlist's details, not after them.
         val flowScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.currentCoroutineContext())
         fun startFirstPage() = flowScope.async(Dispatchers.IO) {
-            runCatching { api.playlists.tracks(uri, 0, 100) }
+            playlistRows(uri, 0, 100)
         }
         var firstPage = if (fresh == null) startFirstPage() else null
         val pl = runCatching { api.playlists.playlist(uri) }.getOrElse {
             firstPage?.cancel()
-            emit(Response.Error(context.getString(R.string.playlist_not_found))); return@flow
+            if (it is CancellationException) throw it
+            emit(Response.Error(context.getString(notRead(it, R.string.playlist_not_found)))); return@flow
         }
         if (fresh != null && fresh.size != pl.trackCount) firstPage = startFirstPage()
         val saves = pl.followers?.takeIf { it > 0 }?.let {
@@ -1003,7 +1045,7 @@ class Api constructor(
             val meta = listOf(saves, durationAndCount).filter { it.isNotBlank() }.joinToString(" • ")
             // A playlist without a cover of its own shows the mosaic of its songs' albums, as in the official app.
             val cover = header.coverUri.ifBlank { com.music.spotui.ui.components.mosaicCoverFor(songs.take(200).map { it.coverUri }) }
-            return Response.Success(header.copy(coverUri = cover, metaLine = meta, tracks = songs.toList(), complete = done))
+            return Response.Success(header.copy(coverUri = cover, metaLine = meta, tracks = songs.toList(), complete = done, partial = failed))
         }
         if (firstPage == null) {
             songs += fresh!!
@@ -1018,7 +1060,7 @@ class Api constructor(
             if (offsets.isNotEmpty()) {
                 val gate = kotlinx.coroutines.sync.Semaphore(PLAYLIST_PARALLEL)
                 coroutineScope {
-                    val jobs = offsets.map { o -> async(Dispatchers.IO) { gate.withPermit { runCatching { api.playlists.tracks(uri, o, PLAYLIST_PAGE) }.getOrNull() } } }
+                    val jobs = offsets.map { o -> async(Dispatchers.IO) { gate.withPermit { playlistRows(uri, o, PLAYLIST_PAGE).getOrNull() } } }
                     var lastEmit = System.currentTimeMillis()
                     for ((i, job) in jobs.withIndex()) {
                         val page = job.await()
@@ -1030,12 +1072,28 @@ class Api constructor(
                         }
                     }
                 }
-                // A page that failed: what came before it stays, marked complete so nothing waits.
+                // A page that failed: what came before it stays, marked complete so nothing waits, and
+                // partial so nothing takes it for the whole list (it once deleted the downloads after it).
                 if (failed && songs.isNotEmpty()) emit(publish(done = true))
             }
         }
         if (failed && songs.isEmpty()) emit(Response.Error(context.getString(R.string.couldnt_load, pl.name)))
     }
+
+    /** What an error page says: [missing] only when Spotify answered so, else that the page could not be loaded. */
+    private fun notRead(e: Throwable, missing: Int): Int =
+        if (e.message.orEmpty().contains("not found", ignoreCase = true)) missing else R.string.page_load_failed
+
+    /** One page of a playlist's songs; one that fails is asked once more a moment later. */
+    private suspend fun playlistRows(uri: String, offset: Int, limit: Int): Result<app.myspoti.api.Page<Track>> {
+        suspend fun ask() = runCatching { api.playlists.tracks(uri, offset, limit) }
+            .onFailure { if (it is CancellationException) throw it }
+        val first = ask()
+        if (first.isSuccess) return first
+        kotlinx.coroutines.delay(PAGE_RETRY_MS)
+        return ask()
+    }
+    private val PAGE_RETRY_MS = 1_200L
 
     // ── Library ──
 
@@ -1105,7 +1163,10 @@ class Api constructor(
         if (trackId.isBlank()) return null
         CanvasCache.map[trackId]?.let { return it.value }
         if (!ready()) return null
-        val url = runCatching { api.extras.canvas("spotify:track:$trackId")?.videoUrl }.getOrNull()
+        val url = runCatching { api.extras.canvas("spotify:track:$trackId")?.videoUrl }.getOrElse {
+            if (it is CancellationException) throw it
+            return null // no answer is not "no Canvas": asked again the next time
+        }
         CanvasCache.map[trackId] = CanvasCache.Entry(url)
         return url
     }

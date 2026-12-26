@@ -17,20 +17,25 @@ internal object PagedFetch {
         total: Int,
         pageSize: Int,
         parallel: Int = 4,
+        /**
+         * The first page is the whole list. A page may hold fewer rows than asked without being the
+         * last (a song Spotify no longer names is left out of it): whoever knows better says so.
+         */
+        firstIsAll: Boolean = first.size < pageSize,
         fetch: suspend (offset: Int) -> List<T>,
         onBatch: suspend (List<T>) -> Unit = {},
     ): List<T> = coroutineScope {
         val out = ArrayList<T>(maxOf(total, first.size)).apply { addAll(first) }
         onBatch(out.toList())
-        // A first page shorter than asked is the whole list, whatever the total said.
-        if (first.size < pageSize) return@coroutineScope out
-        val offsets = (first.size until total step pageSize).toList()
+        if (firstIsAll) return@coroutineScope out
+        // Counted in the rows asked, not in those kept: a row left out would shift every page after it.
+        val offsets = (pageSize until total step pageSize).toList()
         for (round in offsets.chunked(parallel.coerceAtLeast(1))) {
             val pages = round.map { o -> async { fetch(o) } }.awaitAll()
             pages.forEach { out += it }
             onBatch(out.toList())
-            // A page shorter than asked: the list ended sooner than its total (songs removed meanwhile).
-            if (pages.any { it.size < pageSize }) break
+            // An empty page: the list ended sooner than its total (songs removed meanwhile).
+            if (pages.any { it.isEmpty() }) break
         }
         out
     }

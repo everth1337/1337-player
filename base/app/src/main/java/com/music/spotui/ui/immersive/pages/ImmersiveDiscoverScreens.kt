@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -39,7 +40,6 @@ import androidx.navigation.NavController
 import app.myspoti.api.TopContent
 import app.myspoti.api.best
 import app.myspoti.engine.R
-import app.myspoti.host.android.MyspotiRuntime
 import com.music.spotui.data.api.TopStats
 import com.music.spotui.data.local.ListenHistory
 import com.music.spotui.di.Graph
@@ -55,6 +55,8 @@ import com.music.spotui.ui.immersive.motion.immersiveItemPlacement
 import com.music.spotui.ui.immersive.components.SectionHeader
 import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.screens.ReleaseTile
+import com.music.spotui.ui.screens.followedReleases
+import com.music.spotui.ui.screens.latestReleases
 import com.music.spotui.ui.screens.route
 import com.music.spotui.ui.screens.rangeLabels
 import kotlinx.coroutines.Dispatchers
@@ -67,27 +69,22 @@ import kotlinx.coroutines.withContext
 /** "New releases": what the followed artists just released, then the latest albums Spotify features. */
 @Composable
 fun ImmersiveNewReleasesScreen(navController: NavController) {
-    val followed by produceState<List<ReleaseTile>?>(null) {
-        value = runCatching {
-            MyspotiRuntime.api.home.whatsNew(0, 50).items.map { a ->
-                ReleaseTile(a.uri.substringAfterLast(':'), a.name, a.artists.joinToString(", ") { it.name },
-                    a.images.best(300)?.url.orEmpty(), listOfNotNull(a.type.lowercase().replaceFirstChar { it.uppercase() }, a.releaseDate?.take(10)).joinToString(" • "),
-                    a.uri.split(':').getOrElse(1) { "album" })
-            }
-        }.getOrDefault(emptyList())
-    }
-    val latest by produceState<List<ReleaseTile>?>(null) {
-        value = runCatching {
-            Graph.api.newReleases().map { ReleaseTile(it.spotifyId, it.name, it.artists, it.coverUri, it.artists) }
-        }.getOrDefault(emptyList())
-    }
+    val context = LocalContext.current
+    var followedTry by remember { mutableIntStateOf(0) }
+    var latestTry by remember { mutableIntStateOf(0) }
+    val followed by produceState<Result<List<ReleaseTile>>?>(null, followedTry) { value = null; value = followedReleases(context) }
+    val latest by produceState<Result<List<ReleaseTile>>?>(null, latestTry) { value = null; value = latestReleases() }
     // Large windows: more releases per row (two on phones).
     val cols = com.music.spotui.ui.components.windowSize().columns(2, 220.dp)
     ImmersivePage(title = stringResource(R.string.browse_new_releases), onBack = { navController.popBackStackSafely() }) {
-        fun section(key: String, title: Int, list: List<ReleaseTile>?) {
+        fun section(key: String, title: Int, result: Result<List<ReleaseTile>>?, onRetry: () -> Unit) {
             item(key = "$key:header") { SectionHeader(stringResource(title)) }
+            val list = result?.getOrNull()
             when {
-                list == null -> immersiveSongListSkeleton(count = 4, keyPrefix = "$key:skeleton")
+                result == null -> immersiveSongListSkeleton(count = 4, keyPrefix = "$key:skeleton")
+                list == null -> item(key = "$key:failed") {
+                    ImmersiveMessageState(stringResource(R.string.page_load_failed), actionLabel = stringResource(R.string.retry_button), onAction = onRetry)
+                }
                 list.isEmpty() -> item(key = "$key:empty") {
                     Text(stringResource(R.string.nothing_here), style = Immersive.Subhead, modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 4.dp))
                 }
@@ -108,20 +105,24 @@ fun ImmersiveNewReleasesScreen(navController: NavController) {
                 }
             }
         }
-        section("followed", R.string.new_releases_followed, followed)
-        section("latest", R.string.new_releases_latest, latest)
+        section("followed", R.string.new_releases_followed, followed) { followedTry++ }
+        section("latest", R.string.new_releases_latest, latest) { latestTry++ }
     }
 }
 
 /** "Your Episodes": saved podcast episodes, newest first, playable in place. */
 @Composable
 fun ImmersiveEpisodesScreen(navController: NavController) {
-    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getSavedEpisodes() }
+    var attempt by remember { mutableIntStateOf(0) }
+    val episodes by produceState<Result<List<com.music.spotui.data.entity.SongsModel>>?>(null, attempt) { value = null; value = Graph.api.getSavedEpisodes() }
     var filter by remember { mutableStateOf(com.music.spotui.data.preferences.PodcastPrefs.libraryFilter()) }
     ImmersivePage(title = stringResource(R.string.your_episodes_title), onBack = { navController.popBackStackSafely() }) {
-        val list = episodes
+        val list = episodes?.getOrNull()
         when {
-            list == null -> immersiveSongListSkeleton(count = 7)
+            episodes == null -> immersiveSongListSkeleton(count = 7)
+            list == null -> item(key = "failed") {
+                ImmersiveMessageState(stringResource(R.string.page_load_failed), actionLabel = stringResource(R.string.retry_button), onAction = { attempt++ })
+            }
             list.isEmpty() -> item(key = "empty") { ImmersiveMessageState(stringResource(R.string.your_episodes_empty)) }
             else -> {
                 item(key = "filter") {
@@ -145,7 +146,7 @@ fun ImmersiveEpisodesScreen(navController: NavController) {
                 Column(immersiveItemPlacement()) {
                     ImmersiveListRow(
                         title = e.title,
-                        subtitle = e.singer + " • " + episodeMinutesLabel(e.durationMs / 60_000L) +
+                        subtitle = e.singer + " • " + com.music.spotui.ui.components.episodeMinutes(e.durationMs) +
                             if (!e.played && e.playedPositionMs > 0) " • " + stringResource(R.string.episode_remaining, com.music.spotui.ui.components.episodeClock(e.durationMs - e.playedPositionMs)) else "",
                         imageUrl = e.coverUri,
                         round = false,
@@ -172,17 +173,21 @@ fun ImmersiveEpisodesScreen(navController: NavController) {
 /** "New episodes": the episodes not played yet of the followed shows, newest first; a tap opens the episode. */
 @Composable
 fun ImmersiveNewEpisodesScreen(navController: NavController) {
-    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getNewEpisodes() }
+    var attempt by remember { mutableIntStateOf(0) }
+    val episodes by produceState<Result<List<com.music.spotui.data.entity.SongsModel>>?>(null, attempt) { value = null; value = Graph.api.readNewEpisodes() }
     ImmersivePage(title = stringResource(R.string.new_episodes_title), onBack = { navController.popBackStackSafely() }) {
-        val list = episodes
+        val list = episodes?.getOrNull()
         when {
-            list == null -> immersiveSongListSkeleton(count = 7)
+            episodes == null -> immersiveSongListSkeleton(count = 7)
+            list == null -> item(key = "failed") {
+                ImmersiveMessageState(stringResource(R.string.page_load_failed), actionLabel = stringResource(R.string.retry_button), onAction = { attempt++ })
+            }
             list.isEmpty() -> item(key = "empty") { ImmersiveMessageState(stringResource(R.string.new_episodes_empty)) }
             else -> items(list, key = { it.url }) { e ->
                 Column(immersiveItemPlacement()) {
                     ImmersiveListRow(
                         title = e.title,
-                        subtitle = e.singer + " • " + e.releaseDate.take(10),
+                        subtitle = listOf(e.singer, com.music.spotui.ui.components.episodeDateLabel(e.releaseDate)).filter { it.isNotBlank() }.joinToString(" • "),
                         imageUrl = e.coverUri,
                         round = false,
                         onClick = { navController.navigate(com.music.spotui.ui.navigation.episodeRoute(e.url.removePrefix("episode:"), e.title)) },
@@ -192,8 +197,6 @@ fun ImmersiveNewEpisodesScreen(navController: NavController) {
         }
     }
 }
-
-private fun episodeMinutesLabel(min: Long) = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
 
 /**
  * The in-app recap: Spotify's ranking of the account first, then what was played on this phone

@@ -104,6 +104,7 @@ import com.music.spotui.ui.immersive.components.ImmersiveSearchField
 import com.music.spotui.ui.immersive.components.SectionHeader
 import com.music.spotui.ui.immersive.components.immersiveClickable
 import com.music.spotui.ui.immersive.components.immersiveLibrarySkeleton
+import com.music.spotui.ui.immersive.components.immersiveSongListSkeleton
 import com.music.spotui.ui.immersive.components.immersiveThumbnailBorder
 import com.music.spotui.ui.immersive.shell.ImmersiveBarAction
 import com.music.spotui.ui.immersive.shell.ImmersiveLargeTitle
@@ -207,8 +208,8 @@ fun ImmersiveLibraryScreen(navController: NavController) {
             it.name.contains(searchQuery, ignoreCase = true) || it.subtitle.contains(searchQuery, ignoreCase = true)
         } to artists.filter { it.name.contains(searchQuery, ignoreCase = true) }
     }
-    // Only the whole library, unfiltered, can be put in a new order.
-    val reorderLevel = if (kind == LibraryChip.ALL && searchQuery.isBlank()) LibraryOrder.ROOT else null
+    // Only the whole library, unfiltered, can be put in a new order (while it loads, only the phone's own rows are there).
+    val reorderLevel = if (!loading && kind == LibraryChip.ALL && searchQuery.isBlank()) LibraryOrder.ROOT else null
     // The Podcasts chip waits for the shows, and says when none is followed or they could not be read (#136).
     val podcasts = kind == LibraryChip.PODCASTS
     val showsLoading = podcasts && showsLoad is Response.Loading
@@ -580,11 +581,7 @@ internal fun LibraryList(
             modifier = Modifier.fillMaxSize().immersiveHazeSource().immersiveChromeScroll(),
         ) {
             item(key = "library:header") { header() }
-            if (loading) {
-                immersiveLibrarySkeleton()
-                return@LazyColumn
-            }
-            if (entries.isEmpty() && artists.isEmpty() && !loadFailed && emptyText == null) {
+            if (!loading && entries.isEmpty() && artists.isEmpty() && !loadFailed && emptyText == null) {
                 item(key = "library:empty") { ImmersiveMessageState(stringResource(R.string.library_empty)) }
             }
             itemsIndexed(rows, key = { _, e -> LibraryOrder.key(e) }) { index, entry ->
@@ -632,6 +629,12 @@ internal fun LibraryList(
                             },
                         ),
                 )
+            }
+            // Nothing kept from the last time: the phone's own rows (Local Files, Downloaded) are there
+            // at once, above the rows still to come; offline they are all there is.
+            if (loading) {
+                if (rows.isEmpty()) immersiveLibrarySkeleton() else immersiveSongListSkeleton(count = 7, keyPrefix = "skeleton:library:song")
+                return@LazyColumn
             }
             // Artists followed on the account.
             if (artists.isNotEmpty()) {

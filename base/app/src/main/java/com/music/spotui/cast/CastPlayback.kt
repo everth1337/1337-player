@@ -413,7 +413,8 @@ object CastPlayback {
         if (gen != generation) return
         if (++reconnects > 4) {
             log("could not connect again: back on the phone")
-            main.post { if (gen == generation) { toast(app.myspoti.engine.R.string.cast_lost); stop(back = true) } }
+            // Paused on the phone: nobody asked it to play aloud because a speaker went away.
+            main.post { if (gen == generation) { toast(app.myspoti.engine.R.string.cast_lost); wantPlaying = false; stop(back = true) } }
             return
         }
         val delay = longArrayOf(1, 2, 4, 8)[reconnects - 1]
@@ -427,6 +428,7 @@ object CastPlayback {
         main.post {
             if (gen != generation) return@post
             toast(app.myspoti.engine.R.string.cast_failed)
+            wantPlaying = false
             stop(back = true)
         }
     }

@@ -20,6 +20,7 @@ object ProfileCache {
     @Volatile var id: String? = null
         private set
 
+    private val RETRY_MS = longArrayOf(5_000, 15_000, 60_000)
     private val fetching = AtomicBoolean(false)
     private val generation = java.util.concurrent.atomic.AtomicLong()
 
@@ -40,12 +41,17 @@ object ProfileCache {
         if (!fetching.compareAndSet(false, true)) return
         MyspotiRuntime.scope.launch {
             try {
+                var failed = 0
                 while (true) {
                     val requestGeneration = generation.get()
                     MyspotiRuntime.api.ready.first { it }
-                    val me = runCatching { MyspotiRuntime.api.users.me() }.getOrNull()
+                    val answer = runCatching { MyspotiRuntime.api.users.me() }
                     // The session was lost meanwhile: this profile may be the account before, the next one's is read.
                     if (generation.get() != requestGeneration) continue
+                    // No answer (the network, a slow page) is not "no account": without a profile the
+                    // whole session had no name, no own playlists and no downloads of its account.
+                    if (answer.isFailure && failed < RETRY_MS.size) { kotlinx.coroutines.delay(RETRY_MS[failed++]); continue }
+                    val me = answer.getOrNull()
                     // No account (an anonymous token): nothing is kept, the next session's is read.
                     if (me == null || me.username.isBlank()) return@launch
                     name = me.name

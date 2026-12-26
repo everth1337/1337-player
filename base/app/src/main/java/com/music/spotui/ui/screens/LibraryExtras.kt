@@ -371,9 +371,12 @@ fun FolderScreen(navController: NavController, uri: String, initialName: String)
     var deletingFolder by remember { mutableStateOf(false) }
     var generation by remember { mutableStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
+    // Never read, and not for want of trying: an error with "Try again", not an empty folder.
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(uri, generation) {
+        failed = false
         withContext(Dispatchers.IO) {
-            Graph.repository.provideLibraryFolder(uri).collect { r -> if (r is Response.Success) server = r.data else if (r is Response.Error && server == null) server = emptyList() }
+            Graph.repository.provideLibraryFolder(uri).collect { r -> if (r is Response.Success) server = r.data else if (r is Response.Error && server == null) failed = true }
         }
         refreshing = false
     }
@@ -417,7 +420,8 @@ fun FolderScreen(navController: NavController, uri: String, initialName: String)
         val n = entries?.size
         PageHeader(name, n?.let { pluralStringResource(R.plurals.add_to_playlist_folder_subtitle_playlists_count, it, it.toString()) }, navController) { menu = true }
         when (val list = entries) {
-            null -> Loader(SkeletonKind.Header)
+            null -> if (failed) com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) { generation++ }
+                else Loader(SkeletonKind.Header)
             else -> {
                 com.music.spotui.data.local.LibraryOrder.version
                 val arranged = com.music.spotui.data.local.LibraryOrder.run { arrange(list, sort, custom(uri), 0) }

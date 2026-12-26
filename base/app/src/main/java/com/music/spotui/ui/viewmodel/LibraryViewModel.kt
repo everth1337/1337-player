@@ -45,6 +45,10 @@ class LibraryViewModel constructor(
     /** The list as Spotify gave it; [entries] is this with the changes not yet in Spotify's list on top. */
     @Volatile private var server: List<LibraryEntry>? = null
 
+    /** Spotify itself answered since the start, not only the lists saved on the phone. */
+    @Volatile private var libraryRead = false
+    @Volatile private var artistsRead = false
+
     private fun show() {
         val list = server ?: return
         _entries.value = Response.Success(LibraryEdits.applyTo(null, list))
@@ -60,9 +64,18 @@ class LibraryViewModel constructor(
         val cachedArtists = getCachedFollowedArtists(context)
         if (cachedArtists.isNotEmpty()) _followedArtists.value = cachedArtists
 
-        load()
-        loadAccount()
-        loadFollowedArtists()
+        val first = listOf(load(), loadAccount(), loadFollowedArtists())
+        // These wait for the session by themselves, for a while. What they did not get (opened
+        // offline, a slow sign-in) is read once the session is up, not only at the next start.
+        viewModelScope.launch {
+            first.joinAll()
+            app.myspoti.host.android.MyspotiRuntime.api.ready.collect { ready ->
+                if (!ready) return@collect
+                if (!libraryRead) load()
+                if (!artistsRead) loadFollowedArtists()
+                if (_account.value !is Response.Success) loadAccount()
+            }
+        }
     }
 
     private val _refreshing = MutableStateFlow(false)
@@ -80,7 +93,11 @@ class LibraryViewModel constructor(
     }
 
     fun load() = viewModelScope.launch(Dispatchers.IO) {
+        // The first answer is the list kept on the phone (or "loading"), the next one is Spotify's.
+        var kept = true
         repository.provideLibrary().collect { response ->
+            if (!kept && response is Response.Success) libraryRead = true
+            kept = false
             // Offline: keep the saved library instead of replacing it with a
             // spinner/error, so downloads stay reachable after a restart (#51).
             if (response !is Response.Success && _entries.value is Response.Success) return@collect
@@ -98,9 +115,11 @@ class LibraryViewModel constructor(
     }
 
     private fun loadFollowedArtists() = viewModelScope.launch(Dispatchers.IO) {
-        val artists = repository.provideFollowedArtists()
+        // Not read (offline, an error): the artists already shown stay.
+        val artists = repository.provideFollowedArtists() ?: return@launch
+        artistsRead = true
         _followedArtists.value = artists
-        if (artists.isNotEmpty()) cacheFollowedArtists(context, artists)
+        cacheFollowedArtists(context, artists)
     }
 
     /** The Podcasts chip was chosen once: a pull-to-refresh reads the shows again too. */

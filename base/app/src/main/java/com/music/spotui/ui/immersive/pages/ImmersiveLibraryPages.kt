@@ -76,10 +76,13 @@ fun ImmersiveFolderScreen(navController: NavController, uri: String, initialName
     var itemMenu by remember { mutableStateOf<LibraryEntry?>(null) }
     var generation by remember { mutableStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
+    // Never read, and not for want of trying: an error with "Try again", not an empty folder.
+    var failed by remember { mutableStateOf(false) }
     LaunchedEffect(uri, generation) {
+        failed = false
         withContext(Dispatchers.IO) {
             Graph.repository.provideLibraryFolder(uri).collect { r ->
-                if (r is Response.Success) server = r.data else if (r is Response.Error && server == null) server = emptyList()
+                if (r is Response.Success) server = r.data else if (r is Response.Error && server == null) failed = true
             }
         }
         refreshing = false
@@ -147,15 +150,16 @@ fun ImmersiveFolderScreen(navController: NavController, uri: String, initialName
                         subtitle = entries?.size?.let { pluralStringResource(R.plurals.add_to_playlist_folder_subtitle_playlists_count, it, it.toString()) },
                     )
                 },
-                loading = entries == null,
+                loading = entries == null && !failed,
                 entries = arranged,
                 artists = emptyList(),
-                loadFailed = false,
+                loadFailed = entries == null && failed,
                 onRetry = { generation++ },
                 navController = navController,
                 reorderLevel = uri,
                 pinned = 0,
                 onMenu = { itemMenu = it },
+                errorText = stringResource(R.string.page_load_failed),
             )
         }
         ImmersiveTopBar(title = name, collapse = rememberTopBarCollapse(listState), onBack = { navController.popBackStackSafely() }) {

@@ -69,13 +69,18 @@ object NewReleaseNotifier {
     private suspend fun checkIfDue(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, 0)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong(KEY_AT, 0L) in 0 until GAP_MS) return
+        // Each account has its own feed: what one had seen made all of another's look new.
+        val account = com.music.spotui.data.api.ProfileCache.awaitId(context, 30_000)?.let(com.music.spotui.data.offline.OfflineAccounts::keyOf) ?: return
+        val keySeen = "$KEY_SEEN.$account"; val keyAt = "$KEY_AT.$account"
+        if (now - prefs.getLong(keyAt, 0L) in 0 until GAP_MS) return
         val feed = MyspotiRuntime.api.home.whatsNew(0, 30).items
-        val seen = prefs.getString(KEY_SEEN, null)?.split('\n')?.filter { it.isNotBlank() }
+        // What was kept before accounts were told apart goes to the first one read.
+        val seen = (prefs.getString(keySeen, null) ?: prefs.getString(KEY_SEEN, null))?.split('\n')?.filter { it.isNotBlank() }
         val fresh = if (seen == null) emptyList() else feed.filter { it.uri !in seen }
         prefs.edit()
-            .putString(KEY_SEEN, (feed.map { it.uri } + seen.orEmpty()).distinct().take(SEEN_KEPT).joinToString("\n"))
-            .putLong(KEY_AT, now).apply()
+            .remove(KEY_SEEN).remove(KEY_AT)
+            .putString(keySeen, (feed.map { it.uri } + seen.orEmpty()).distinct().take(SEEN_KEPT).joinToString("\n"))
+            .putLong(keyAt, now).apply()
         Logbook.log("new releases: ${feed.size} in the feed, ${fresh.size} new${if (seen == null) " (first read, nothing said)" else ""}")
         if (fresh.isNotEmpty()) show(context, fresh.take(MAX_SHOWN))
     }

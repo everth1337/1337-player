@@ -201,6 +201,12 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
     )
 
     val title = stringResource(R.string.local_files_title)
+    // The list itself plays, not only some local list (Downloaded, a playlist of this phone): told by
+    // its name and by having no uri. A uri of its own would reach Spotify, which is handed the local
+    // queue's list when it takes a song over (SongPlayer.playLocalOnSpotify, transferTo).
+    // [playedFind]: what the button's list was filtered by, as the button plays what is shown.
+    var playedFind by remember { mutableStateOf("") }
+    val playingHere = playingLocal && np.contextUri.isBlank() && np.contextName == title && find.trim() == playedFind
     val n = tracks?.size ?: 0
     ImmersivePage(
         title = title,
@@ -226,16 +232,18 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                 LocalEmpty(stringResource(R.string.local_files_empty_section_no_files_title), stringResource(R.string.local_files_none_subtitle), null) {}
             }
             else -> {
+                val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 item(key = "buttons") {
                     ImmersivePlayShuffleButtons(
                         onPlay = {
                             when {
-                                playingLocal && SongPlayer.isPlaying() -> SongPlayer.pause()
-                                playingLocal -> SongPlayer.play()
-                                else -> tracks?.let { LocalPlayer.play(it, 0) }
+                                playingHere && SongPlayer.isPlaying() -> SongPlayer.pause()
+                                playingHere -> SongPlayer.play()
+                                shown.isNotEmpty() -> { playedFind = find.trim(); LocalPlayer.play(shown, 0, context = title) }
+                                else -> Unit
                             }
                         },
-                        onShuffle = { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) } },
+                        onShuffle = { if (shown.isNotEmpty()) { playedFind = find.trim(); LocalPlayer.play(shown, shown.indices.random(), shuffle = true, context = title) } },
                         modifier = Modifier.padding(bottom = 12.dp),
                     )
                 }
@@ -246,7 +254,6 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                         modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 6.dp),
                     )
                 }
-                val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 if (shown.isEmpty() && find.isNotBlank()) item(key = "find-empty") {
                     ImmersiveMessageState(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
                 }
@@ -257,7 +264,7 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                             title = t.title, subtitle = t.artist.ifBlank { null }, imageUrl = t.artUri.toString(), round = false,
                             playing = current,
                             // The whole folder plays from this song, even when the list is filtered.
-                            onClick = { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } },
+                            onClick = { tracks?.let { all -> playedFind = find.trim(); LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0), context = title) } },
                             onMore = { adding = t },
                         )
                     }

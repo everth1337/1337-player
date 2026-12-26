@@ -37,4 +37,13 @@ class LikedMergeTest {
         // More than a page of new likes: nothing links the head to the list known.
         assertEquals(false, Api.LikedCache.reaches(head, listOf(song("old1"), song("old2"))))
     }
+
+    /** A song left out of the newest page makes it 49 long: the older songs stay all the same. */
+    @Test fun aHeadWithARowLeftOutKeepsTheOlderSongs() {
+        val head = (1..49).map { song("n$it") }
+        val known = head + listOf(song("old1"), song("old2"))
+        assertEquals(true, Api.LikedCache.reaches(head, known, whole = false))
+        assertEquals(51, Api.LikedCache.merge(head, known, whole = false).size)
+        assertEquals(false, Api.LikedCache.reaches(emptyList(), known, whole = false))
+    }
 }

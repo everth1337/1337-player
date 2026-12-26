@@ -55,7 +55,6 @@ internal object SettingsSearch {
         SettingsEntry(R.string.settings_amoled_theme, R.string.settings_amoled_theme_subtitle, "Display"),
         SettingsEntry(R.string.settings_item_canvas_title, 0, "Display"),
         SettingsEntry(R.string.canvas_wifi_only, R.string.canvas_wifi_only_detail, "Display"),
-        SettingsEntry(R.string.settings_music_video_title, R.string.settings_music_video_detail, "Display"),
         SettingsEntry(R.string.settings_song_pip_title, R.string.settings_song_pip_detail, "Display"),
         SettingsEntry(R.string.settings_hide_dj_title, R.string.settings_hide_dj_detail, "Display"),
         SettingsEntry(R.string.settings_player_lyrics_card_title, R.string.settings_player_lyrics_card_detail, "Display"),

@@ -39,8 +39,17 @@ class DownloadForegroundService : Service() {
             val shown = "$left/${done()}"
             if (shown != lastShown) getSystemService(NotificationManager::class.java).notify(ID, notification(left))
             lastShown = shown
+            keepAwake(OfflineStore.isOnline(this@DownloadForegroundService))
             handler.postDelayed(this, 2_000)
         }
+    }
+
+    /** Awake only while something can be downloaded: with no network the queue waited with the CPU on. */
+    private fun keepAwake(on: Boolean) {
+        val lock = wakeLock ?: return
+        // Android 15+ also enforces the dataSync limit through onTimeout.
+        if (on && !lock.isHeld) lock.acquire(6L * 60 * 60 * 1000)
+        else if (!on && lock.isHeld) lock.release()
     }
 
     override fun onCreate() {
@@ -57,9 +66,8 @@ class DownloadForegroundService : Service() {
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:downloads").apply {
                     setReferenceCounted(false)
-                    // Android 15+ also enforces the dataSync limit through onTimeout.
-                    acquire(6L * 60 * 60 * 1000)
                 }
+            keepAwake(true)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Foreground download start refused: ${e.javaClass.simpleName}")
             OfflineDownloader.pauseForSystem()

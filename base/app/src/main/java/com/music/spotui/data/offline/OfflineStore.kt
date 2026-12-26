@@ -252,15 +252,22 @@ object OfflineStore {
      * space): an index that cannot be saved then still lists a song whose file is gone, which the
      * next [load] drops from the index.
      */
-    fun remove(trackId: String) {
+    fun remove(trackId: String) = removeMany(listOf(trackId))
+
+    /** [remove] for many songs, the index saved once after the last. */
+    fun removeMany(trackIds: Collection<String>) {
         synchronized(lock) {
-            val t = tracks.remove(trackId) ?: return
-            localIds.remove(localIdOf(trackId), trackId)
-            File(audioDir, t.file).delete()
-            if (t.cover.isNotBlank()) File(coverDir, t.cover).delete()
-            lyricsFile(trackId)?.delete()
+            val gone = trackIds.mapNotNull { id ->
+                val t = tracks.remove(id) ?: return@mapNotNull null
+                localIds.remove(localIdOf(id), id)
+                File(audioDir, t.file).delete()
+                if (t.cover.isNotBlank()) File(coverDir, t.cover).delete()
+                lyricsFile(id)?.delete()
+                t
+            }
+            if (gone.isEmpty()) return
             saveIndex()
-            deleted(listOf(t))
+            deleted(gone)
         }
         OfflineDownloader.roomMade()
     }

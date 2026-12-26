@@ -346,7 +346,7 @@ class ContextViewModel(
                 if (r is Response.Error && fromDisk && _page.value is Response.Success) return@collect
                 // A refresh keeps the full list on screen until the new one is complete: the first
                 // page alone would cut a long playlist short and lose the place in it.
-                if ((refreshing.value || fromDisk) && r is Response.Success && !r.data.complete &&
+                if ((refreshing.value || fromDisk) && r is Response.Success && (!r.data.complete || r.data.partial) &&
                     (_page.value as? Response.Success)?.data?.let { it.uri == r.data.uri && it.tracks.size > r.data.tracks.size } == true) return@collect
                 _page.value = r
                 if (r is Response.Success) {

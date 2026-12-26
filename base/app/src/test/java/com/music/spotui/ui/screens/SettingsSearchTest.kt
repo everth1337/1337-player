@@ -21,6 +21,13 @@ class SettingsSearchTest {
         assertEquals(listOf(1, 3), hits.map { it.title })
     }
 
+    /** The clips play in the Classic player only: the Immersive settings have no row for the search to open. */
+    @Test fun musicVideosAreClassicOnly() {
+        val videos = app.myspoti.engine.R.string.settings_music_video_title
+        assertFalse(SettingsSearch.immersive.any { it.title == videos })
+        assertTrue(SettingsSearch.classic.any { it.title == videos })
+    }
+
     @Test fun everyPlaceIsReachable() {
         val pages = setOf("Root", "Playback", "Sources", "Lyrics", "StreamingWifi", "StreamingCell", "Crossfade", "Downloads", "DownloadQuality",
             "Storage", "Data", "Display", "Look", "Rotation", "Language", "LyricsLanguage", "App", "Accounts")

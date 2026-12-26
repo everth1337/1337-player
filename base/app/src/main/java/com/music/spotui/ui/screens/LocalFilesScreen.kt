@@ -93,6 +93,13 @@ fun LocalFilesScreen(navController: NavController) {
 
     val np by SongPlayer.nowPlaying
     val playingLocal = LocalPlayer.active.value
+    val title = stringResource(R.string.local_files_title)
+    // The list itself plays, not only some local list (Downloaded, a playlist of this phone): told by
+    // its name and by having no uri. A uri of its own would reach Spotify, which is handed the local
+    // queue's list when it takes a song over (SongPlayer.playLocalOnSpotify, transferTo).
+    // [playedFind]: what the button's list was filtered by, as the button plays what is shown.
+    var playedFind by remember { mutableStateOf("") }
+    val playingHere = playingLocal && np.contextUri.isBlank() && np.contextName == title && find.trim() == playedFind
     var adding by remember { mutableStateOf<LocalTrack?>(null) }
     adding?.let { t -> AddLocalToPlaylistSheet(t, onDismiss = { adding = null }) }
     var choosingFolders by remember { mutableStateOf(false) }
@@ -117,6 +124,7 @@ fun LocalFilesScreen(navController: NavController) {
                 button = null,
             ) {}
             else -> LazyColumn(Modifier.fillMaxSize()) {
+                val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 item {
                     Column(
                         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF2E5C46), 0f), AppBackground)))
@@ -139,21 +147,22 @@ fun LocalFilesScreen(navController: NavController) {
                             ) { Text(stringResource(R.string.local_folders_button), color = AppText, fontSize = 13.sp) }
                             Spacer(Modifier.weight(1f))
                             Icon(painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.play_mode_item_shuffle_title), tint = AppText,
-                                modifier = Modifier.size(28.dp).pressable { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) } })
+                                modifier = Modifier.size(28.dp).pressable { if (shown.isNotEmpty()) { playedFind = find.trim(); LocalPlayer.play(shown, shown.indices.random(), shuffle = true, context = title) } })
                             Spacer(Modifier.width(20.dp))
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier.size(56.dp)
                                     .pressable(0.92f) {
                                         when {
-                                            playingLocal && SongPlayer.isPlaying() -> SongPlayer.pause()
-                                            playingLocal -> SongPlayer.play()
-                                            else -> tracks?.let { LocalPlayer.play(it, 0) }
+                                            playingHere && SongPlayer.isPlaying() -> SongPlayer.pause()
+                                            playingHere -> SongPlayer.play()
+                                            shown.isNotEmpty() -> { playedFind = find.trim(); LocalPlayer.play(shown, 0, context = title) }
+                                            else -> Unit
                                         }
                                     }
                                     .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
                             ) {
-                                com.music.spotui.ui.components.PlayPauseIcon(playingLocal && SongPlayer.isPlaying(),
+                                com.music.spotui.ui.components.PlayPauseIcon(playingHere && SongPlayer.isPlaying(),
                                     stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(26.dp))
                             }
                         }
@@ -163,7 +172,6 @@ fun LocalFilesScreen(navController: NavController) {
                     com.music.spotui.ui.components.FindInListField(find, { find = it }, stringResource(R.string.local_files_find_hint),
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
-                val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 if (shown.isEmpty() && find.isNotBlank()) item(key = "find-empty") {
                     com.music.spotui.ui.components.FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
                 }
@@ -172,7 +180,7 @@ fun LocalFilesScreen(navController: NavController) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         // The whole folder plays from this song, even when the list is filtered.
-                        modifier = Modifier.fillMaxWidth().pressable(0.97f) { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } }
+                        modifier = Modifier.fillMaxWidth().pressable(0.97f) { tracks?.let { all -> playedFind = find.trim(); LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0), context = title) } }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         GlideImage(

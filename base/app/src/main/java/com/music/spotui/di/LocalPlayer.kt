@@ -236,10 +236,13 @@ object LocalPlayer {
                 val at = p.currentPosition
                 prefetch.launch {
                     runCatching { com.music.spotui.extensions.ExtensionAudio.resolve(item, again = true) }
-                    handler.post { if (exo === p && p.currentMediaItem?.localConfiguration?.uri == item) { p.prepare(); p.seekTo(at); p.play() } }
+                    handler.post { if (exo === p && p.currentMediaItem?.localConfiguration?.uri == item) { p.prepare(); p.seekTo(at) } }
                 }
                 return
             }
+            // An error leaves play or pause as it was: nothing here plays a paused song. A song paused
+            // since is left there, its next play finds the error again and goes on from here.
+            if (!p.playWhenReady) { log("${t.title}: no audio while paused, nothing else is started"); return }
             if (SongPlayer.playUnavailableOnSpotify(t, p.currentPosition)) return
             when (errors.failed(item.toString(), p.hasNextMediaItem())) {
                 StreamErrors.Step.SKIP -> {
@@ -247,9 +250,10 @@ object LocalPlayer {
                     android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, t.title), android.widget.Toast.LENGTH_SHORT).show()
                     p.seekToNextMediaItem()
                     p.prepare()
-                    p.play()
                 }
                 else -> {
+                    // Paused for good: a source that comes back later must not start it by itself.
+                    p.pause()
                     log("stopped on ${t.title}: it cannot be played, and the songs after it failed too or none follows")
                     android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -321,7 +325,7 @@ object LocalPlayer {
         val item = p.currentMediaItem?.localConfiguration?.uri
         if (p.playerError != null && item?.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME) {
             log("${current()?.title}: the audio sources changed, asked again")
-            p.prepare(); p.play()
+            p.prepare()
         }
         com.music.spotui.automix.AutoMix.sourcesChanged()
         autoMixSettingsChanged()
@@ -410,7 +414,7 @@ object LocalPlayer {
             // From where it was (a seek into a song whose file went reopens it).
             val at = p.currentPosition
             swap(p, i, com.music.spotui.extensions.ExtensionAudio.localTrack(song))
-            p.seekTo(i, at); p.prepare(); p.play()
+            p.seekTo(i, at); p.prepare()
             return
         }
         unplayable(p, uri, "its file is gone")
@@ -419,15 +423,18 @@ object LocalPlayer {
     /** A file that will not play: the next song, said in a toast, or a stop when the songs after it fail too. */
     private fun unplayable(p: ExoPlayer, uri: android.net.Uri, why: String) {
         val t = tracks.getOrNull(p.currentMediaItemIndex) ?: return
+        // Paused: left there, the next play finds it out again and goes on from here.
+        if (!p.playWhenReady) { log("${t.title}: $why; paused, nothing else is started"); return }
         // No retry: a file that is not there, or will not decode, will not on a second open.
         errors.alreadyRetried(uri.toString())
         when (errors.failed(uri.toString(), p.hasNextMediaItem())) {
             StreamErrors.Step.SKIP -> {
                 log("skipped ${t.title}: $why")
                 android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable_skipped, t.title), android.widget.Toast.LENGTH_SHORT).show()
-                p.seekToNextMediaItem(); p.prepare(); p.play()
+                p.seekToNextMediaItem(); p.prepare()
             }
             else -> {
+                p.pause()
                 log("stopped on ${t.title}: $why, and the songs after it failed too or none follows")
                 android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
             }

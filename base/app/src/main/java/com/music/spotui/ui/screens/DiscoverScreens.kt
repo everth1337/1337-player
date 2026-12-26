@@ -62,6 +62,8 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.data.local.ListenHistory
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.ui.components.episodeDateLabel
+import com.music.spotui.ui.components.episodeMinutes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.episodeRoute
 import com.music.spotui.ui.navigation.showRoute
@@ -104,24 +106,40 @@ internal fun ReleaseTile.route(): String = when (kind) {
     else -> albumRoute(name, artists, id)
 }
 
+/** The what's-new feed's own word for a release ([type]: "SINGLE"...) in the phone's language; a followed show's row is a podcast. */
+@androidx.annotation.StringRes
+internal fun releaseTypeLabel(type: String, kind: String = "album"): Int = when {
+    kind == "show" || kind == "episode" -> R.string.album_type_podcast
+    type.equals("SINGLE", ignoreCase = true) -> R.string.album_type_single
+    type.equals("EP", ignoreCase = true) -> R.string.album_type_ep
+    type.equals("COMPILATION", ignoreCase = true) -> R.string.album_type_compilation
+    else -> R.string.album_type_album
+}
+
+/** What the followed artists released, for both looks. Each release once: the tiles are keyed by id. */
+internal suspend fun followedReleases(context: android.content.Context): Result<List<ReleaseTile>> = runCatching {
+    MyspotiRuntime.api.home.whatsNew(0, 50).items.map { a ->
+        val kind = a.uri.split(':').getOrElse(1) { "album" }
+        ReleaseTile(a.uri.substringAfterLast(':'), a.name, a.artists.joinToString(", ") { it.name }, a.images.best(300)?.url.orEmpty(),
+            listOf(context.getString(releaseTypeLabel(a.type, kind)), episodeDateLabel(a.releaseDate.orEmpty())).filter { it.isNotBlank() }.joinToString(" • "),
+            kind)
+    }.distinctBy { it.id }
+}.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+
+/** The latest albums Spotify features, for both looks; each once, as [followedReleases]. */
+internal suspend fun latestReleases(): Result<List<ReleaseTile>> = runCatching {
+    Graph.api.newReleases().map { ReleaseTile(it.spotifyId, it.name, it.artists, it.coverUri, it.artists) }.distinctBy { it.id }
+}.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+
 /** "New releases": what the followed artists just released, then the latest albums Spotify features. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun NewReleasesScreen(navController: NavController) {
-    val followed by produceState<List<ReleaseTile>?>(null) {
-        value = runCatching {
-            MyspotiRuntime.api.home.whatsNew(0, 50).items.map { a ->
-                ReleaseTile(a.uri.substringAfterLast(':'), a.name, a.artists.joinToString(", ") { it.name },
-                    a.images.best(300)?.url.orEmpty(), listOfNotNull(a.type.lowercase().replaceFirstChar { it.uppercase() }, a.releaseDate?.take(10)).joinToString(" • "),
-                    a.uri.split(':').getOrElse(1) { "album" })
-            }
-        }.getOrDefault(emptyList())
-    }
-    val latest by produceState<List<ReleaseTile>?>(null) {
-        value = runCatching {
-            Graph.api.newReleases().map { ReleaseTile(it.spotifyId, it.name, it.artists, it.coverUri, it.artists) }
-        }.getOrDefault(emptyList())
-    }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var followedTry by remember { mutableStateOf(0) }
+    var latestTry by remember { mutableStateOf(0) }
+    val followed by produceState<Result<List<ReleaseTile>>?>(null, followedTry) { value = null; value = followedReleases(context) }
+    val latest by produceState<Result<List<ReleaseTile>>?>(null, latestTry) { value = null; value = latestReleases() }
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
         ScreenHeader(stringResource(R.string.browse_new_releases), navController)
         LazyVerticalGrid(
@@ -131,10 +149,14 @@ fun NewReleasesScreen(navController: NavController) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            fun section(title: Int, list: List<ReleaseTile>?) {
+            fun section(title: Int, result: Result<List<ReleaseTile>>?, onRetry: () -> Unit) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionTitle(stringResource(title)) }
+                val list = result?.getOrNull()
                 when {
-                    list == null -> item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+                    result == null -> item(span = { GridItemSpan(maxLineSpan) }) { Loading() }
+                    list == null -> item(span = { GridItemSpan(maxLineSpan) }) {
+                        com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed), onRetry = onRetry)
+                    }
                     list.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(stringResource(R.string.nothing_here), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(16.dp, 4.dp))
                     }
@@ -149,8 +171,8 @@ fun NewReleasesScreen(navController: NavController) {
                     }
                 }
             }
-            section(R.string.new_releases_followed, followed)
-            section(R.string.new_releases_latest, latest)
+            section(R.string.new_releases_followed, followed) { followedTry++ }
+            section(R.string.new_releases_latest, latest) { latestTry++ }
         }
     }
 }
@@ -159,12 +181,15 @@ fun NewReleasesScreen(navController: NavController) {
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun EpisodesScreen(navController: NavController) {
-    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getSavedEpisodes() }
+    var attempt by remember { mutableStateOf(0) }
+    val episodes by produceState<Result<List<com.music.spotui.data.entity.SongsModel>>?>(null, attempt) { value = null; value = Graph.api.getSavedEpisodes() }
     var filter by remember { mutableStateOf(com.music.spotui.data.preferences.PodcastPrefs.libraryFilter()) }
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
         ScreenHeader(stringResource(R.string.your_episodes_title), navController)
-        when (val list = episodes) {
-            null -> Loading()
+        val list = episodes?.getOrNull()
+        when {
+            episodes == null -> Loading()
+            list == null -> com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) { attempt++ }
             else -> if (list.isEmpty()) Text(stringResource(R.string.your_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
             else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                 item(key = "filter") {
@@ -197,7 +222,7 @@ fun EpisodesScreen(navController: NavController) {
                             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)))
                         Column(Modifier.padding(start = 12.dp).weight(1f)) {
                             Text(e.title, color = AppText, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(e.singer + " • " + formatMinutes(e.durationMs / 60_000L), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(e.singer + " • " + episodeMinutes(e.durationMs), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             if (!e.played) {
                                 Spacer(Modifier.height(4.dp))
                                 com.music.spotui.ui.components.EpisodeProgressBar(e.playedPositionMs, e.durationMs, AppAccent, AppText.copy(alpha = 0.15f))
@@ -215,11 +240,14 @@ fun EpisodesScreen(navController: NavController) {
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun NewEpisodesScreen(navController: NavController) {
-    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(null) { value = Graph.api.getNewEpisodes() }
+    var attempt by remember { mutableStateOf(0) }
+    val episodes by produceState<Result<List<com.music.spotui.data.entity.SongsModel>>?>(null, attempt) { value = null; value = Graph.api.readNewEpisodes() }
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
         ScreenHeader(stringResource(R.string.new_episodes_title), navController)
-        when (val list = episodes) {
-            null -> Loading()
+        val list = episodes?.getOrNull()
+        when {
+            episodes == null -> Loading()
+            list == null -> com.music.spotui.ui.components.ErrorRetry(stringResource(R.string.page_load_failed)) { attempt++ }
             else -> if (list.isEmpty()) Text(stringResource(R.string.new_episodes_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(20.dp))
             else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                 items(list, key = { it.url }) { e ->
@@ -233,7 +261,7 @@ fun NewEpisodesScreen(navController: NavController) {
                             modifier = Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)))
                         Column(Modifier.padding(start = 12.dp).weight(1f)) {
                             Text(e.title, color = AppText, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(e.singer + " • " + e.releaseDate.take(10), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(e.singer, episodeDateLabel(e.releaseDate)).filter { it.isNotBlank() }.joinToString(" • "), color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -241,9 +269,6 @@ fun NewEpisodesScreen(navController: NavController) {
         }
     }
 }
-
-@Composable
-private fun formatMinutes(min: Long) = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
 
 /**
  * The in-app recap: listens on this phone from Spotify, downloads and local files. Spotify's own

@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -153,18 +154,21 @@ fun ImmersiveSearchScreen(navController: NavController) {
         }
     }
 
-    val profiles by produceState(emptyList<MediaCard>(), text, filter) {
-        value = emptyList()
+    // Null while they are searched. Each person once: the rows are keyed by it.
+    var profilesTry by remember { mutableIntStateOf(0) }
+    val profiles by produceState<Result<List<MediaCard>>?>(null, text, filter, profilesTry) {
+        value = null
         if (filter != SearchFilter.Profiles || text.isBlank()) return@produceState
         delay(250)
-        value = runCatching { MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
+        value = runCatching { MyspotiRuntime.api.search.users(text.trim(), limit = 30).items.distinctBy { it.uri } }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
     val suggestions by produceState(emptyList<String>(), text) {
         value = emptyList()
         if (text.isBlank()) return@produceState
         delay(300)
         value = runCatching { MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
-            .filter { !it.equals(text.trim(), ignoreCase = true) }
+            .filter { !it.equals(text.trim(), ignoreCase = true) }.distinct()
     }
     val tiles = rememberBrowseTiles()
 
@@ -261,6 +265,7 @@ fun ImmersiveSearchScreen(navController: NavController) {
                     loading = loading,
                     failed = failed,
                     onRetry = { vm.retry() },
+                    onRetryProfiles = { profilesTry++ },
                     currentSongId = vm.currentSongId.value,
                     playing = Graph.currentSongState.playingState.value,
                     onSong = { song -> recordRecent(song.toRecentItem()); playSong(song) },
@@ -455,11 +460,12 @@ private fun RowDivider() {
 private fun LazyListScope.searchResults(
     data: SearchResults,
     filter: SearchFilter,
-    profiles: List<MediaCard>,
+    profiles: Result<List<MediaCard>>?,
     text: String,
     loading: Boolean,
     failed: Boolean,
     onRetry: () -> Unit,
+    onRetryProfiles: () -> Unit,
     currentSongId: Int,
     playing: Boolean,
     onSong: (SongsModel) -> Unit,
@@ -500,15 +506,29 @@ private fun LazyListScope.searchResults(
     }
 
     if (filter == SearchFilter.Profiles) {
-        items(profiles.size, key = { "profile:${profiles[it].uri}" }) { i ->
-            val card = profiles[i]
-            ImmersiveListRow(
-                title = card.title,
-                subtitle = stringResource(R.string.recently_played_user_profile),
-                imageUrl = card.images.firstOrNull()?.url,
-                round = true,
-                onClick = { onProfile(card) },
-            )
+        val found = profiles?.getOrNull()
+        when {
+            profiles == null -> immersiveSongListSkeleton(keyPrefix = "skeleton:profiles", circular = true)
+            found == null -> item(key = "profiles:failed") {
+                ImmersiveMessageState(
+                    message = stringResource(R.string.search_failed),
+                    actionLabel = stringResource(R.string.home_retry),
+                    onAction = onRetryProfiles,
+                )
+            }
+            found.isEmpty() -> item(key = "profiles:empty") {
+                ImmersiveMessageState(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, text.trim()))
+            }
+            else -> items(found.size, key = { "profile:${found[it].uri}" }) { i ->
+                val card = found[i]
+                ImmersiveListRow(
+                    title = card.title,
+                    subtitle = stringResource(R.string.recently_played_user_profile),
+                    imageUrl = card.images.firstOrNull()?.url,
+                    round = true,
+                    onClick = { onProfile(card) },
+                )
+            }
         }
         return
     }

@@ -186,6 +186,8 @@ fun rememberImmersivePlayer(navController: NavController): ImmersivePlayerBridge
             playPause = {
                 // The same optimistic update as the Classic player: the glyph flips at once.
                 val nowPlaying = vm.currentSongPlayingState.value
+                // Still loading from an extension: the tap holds it, the song then waits paused.
+                if (SongPlayer.routing && !SongPlayer.routedHeld) { SongPlayer.pause(); return@ImmersivePlayerActions }
                 if (nowPlaying) SongPlayer.pause() else SongPlayer.play()
                 vm.updateSongState(
                     vm.currentSongCoverUri.value,

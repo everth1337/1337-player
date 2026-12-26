@@ -66,6 +66,8 @@ internal fun rememberBrowseTiles(): List<BrowseTile> {
                         .getOrDefault(Color(0xFF333333))
                     BrowseTile(c.uri, c.title, color, c.images.firstOrNull()?.url.orEmpty())
                 }
+                // The rows of tiles are keyed by their first one.
+                .distinctBy { it.key }
     }
     return tiles
 }
