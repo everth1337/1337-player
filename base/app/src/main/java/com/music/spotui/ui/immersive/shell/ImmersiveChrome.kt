@@ -195,8 +195,9 @@ fun ImmersiveBottomChrome(
     val minimized = chrome?.minimized == true
 
     // A new page starts at its top, with everything showing.
-    val route = navController.currentBackStackEntryAsState().value?.destination?.route
-    LaunchedEffect(route) { chrome?.expand() }
+    // By the page itself, not its kind: from one playlist or artist to another the bar stayed folded.
+    val page = navController.currentBackStackEntryAsState().value?.id
+    LaunchedEffect(page) { chrome?.expand() }
 
     val progress = remember { Animatable(if (minimized) 1f else 0f) }
     LaunchedEffect(minimized) {

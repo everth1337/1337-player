@@ -54,8 +54,8 @@ class ParkTest {
         host = FakeHost(); bridge = Bridge(host, scope); player = SpotifyPlayer(bridge, scope)
         waitFor("bridge listening") { host.messages.subscriptionCount.value > 0 }
         host.messages.emit("""{"type":"ready"}""")
-        host.messages.emit(state("A", paused = true, at = 60_000))
-        waitFor("song shown") { player.state.value?.item?.name == "A" }
+        // Said until it is heard: the player may start listening after the bridge does.
+        while (player.state.value?.item?.name != "A") { host.messages.emit(state("A", paused = true, at = 60_000)); delay(50) }
         // Asleep, then a new page that comes up empty.
         player.park()
         bridge.pageGone()
@@ -91,5 +91,64 @@ class ParkTest {
         scope.launch { player.resume() }
         delay(2_500)
         assertFalse(host.calls.any { it.first == "player.play" }, host.calls.toString())
+    }
+
+    @Test fun `a place chosen after the page woke up is not lost`() = runBlocking {
+        host.messages.emit(state("A", paused = true, at = 0))
+        waitFor("the page shows the song again") { player.state.value?.positionMs != null }
+        delay(200)
+        scope.launch { player.seek(120_000) }
+        waitFor("the page is moved too") { host.calls.any { it.first == "player.seek" && "120000" in it.second } }
+        assertTrue(plays().isEmpty(), "played by itself: ${host.calls}")
+    }
+
+    @Test fun `a pause while the song is still being asked for keeps it silent`() = runBlocking {
+        scope.launch { player.resume() }
+        delay(300)
+        player.pause()
+        val before = plays().size
+        delay(4_000)
+        assertEquals(before, plays().size, "started after the pause: ${host.calls}")
+    }
+
+    /** A page put to sleep with [names] queued, and woken up empty. */
+    private suspend fun sleepWithQueue(vararg names: String) {
+        fun item(n: String) = """{"kind":"track","uri":"spotify:track:$n","uid":"u$n","name":"$n","durationMs":200000,"provider":"queue"}"""
+        val queue = """{"type":"queue","queue":{"current":null,"queued":[${names.joinToString(",") { item(it) }}],"nextUp":[]}}"""
+        host.messages.emit(state("A", paused = true, at = 60_000))
+        host.messages.emit(queue)
+        waitFor("queue shown") { player.queue.value?.queued?.size == names.size }
+        player.park()
+        bridge.pageGone()
+        host.messages.emit("""{"type":"ready"}""")
+        host.messages.emit(state(null, paused = true))
+        delay(300)
+    }
+
+    /** The page plays what it was asked, with no queue of its own. */
+    private suspend fun pagePlays() {
+        waitFor("a play sent", ms = 20_000) { host.calls.any { it.first == "player.play" } }
+        host.messages.emit(state("B", paused = false))
+        host.messages.emit("""{"type":"queue","queue":{"current":null,"queued":[],"nextUp":[]}}""")
+    }
+
+    private fun added() = host.calls.filter { it.first == "queue.add" }.joinToString { it.second }
+
+    @Test fun `the queue from before the sleep comes back, without what was taken out since`() = runBlocking {
+        sleepWithQueue("Q1", "Q2")
+        player.removeFromQueue(player.queue.value!!.queued.take(1))
+        scope.launch { player.next() }
+        pagePlays()
+        waitFor("queued again", ms = 20_000) { "Q2" in added() }
+        assertFalse("Q1" in added(), added())
+    }
+
+    @Test fun `a queue cleared after the sleep stays empty`() = runBlocking {
+        sleepWithQueue("Q1", "Q2")
+        player.clearQueue()
+        scope.launch { player.next() }
+        pagePlays()
+        delay(4_000)
+        assertEquals("", added())
     }
 }

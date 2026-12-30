@@ -1,5 +1,6 @@
 package com.music.spotui.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import com.music.spotui.ui.navigation.popBackStackSafely
 
 import com.music.spotui.ui.components.titleMarquee
@@ -823,7 +824,7 @@ fun ArtistReleasesScreen(navController: NavController, artistName: String, artis
                 }
             }
             item {
-                Row(modifier = Modifier.padding(12.dp, 0.dp, 12.dp, 8.dp)) {
+                Row(modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(12.dp, 0.dp, 12.dp, 8.dp)) {
                     ReleaseFilterChip(stringResource(R.string.artist_releases_albums), filter == "albums") {
                         filter = if (filter == "albums") "" else "albums"
                     }

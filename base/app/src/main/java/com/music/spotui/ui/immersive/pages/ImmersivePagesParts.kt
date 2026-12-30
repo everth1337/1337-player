@@ -180,6 +180,9 @@ internal fun ImmersiveSwipeToRemove(key: Any, label: String, onRemove: () -> Uni
                             if (armed) scope.launch {
                                 offset.animateTo(-width.coerceAtLeast(threshold), if (reduceMotion) snap() else tween(180))
                                 onRemove()
+                                // Kept after all (the removal was refused): the row is not left empty.
+                                kotlinx.coroutines.delay(600)
+                                offset.animateTo(0f, if (reduceMotion) snap() else spring())
                             } else scope.launch { offset.animateTo(0f, if (reduceMotion) snap() else spring()) }
                             armed = false
                         },

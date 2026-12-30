@@ -9,7 +9,7 @@
     <string name="immersive_player_more">Ещё</string>
     <string name="immersive_player_lyrics">Текст</string>
     <string name="immersive_player_lyrics_close">Закрыть текст</string>
-    <string name="immersive_player_queue">Далее</string>
+    <string name="immersive_player_queue">Очередь</string>
     <string name="immersive_player_queue_close">Закрыть очередь</string>
     <string name="immersive_player_devices">Устройства</string>
     <string name="immersive_player_shuffle_on">Перемешивание: вкл.</string>

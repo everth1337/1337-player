@@ -90,7 +90,7 @@ fun WelcomeScreen(onLogin: () -> Unit) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(bottom = 120.dp),
+                modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(bottom = 180.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
@@ -137,6 +137,24 @@ fun WelcomeScreen(onLogin: () -> Unit) {
                     Text(stringResource(R.string.welcome_login), color = Color.Black, fontFamily = AppSans,
                         fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 }
+                var google by remember { mutableStateOf(false) }
+                var googleFocused by remember { mutableStateOf(false) }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .padding(top = 12.dp)
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .then(if (tv) Modifier.onFocusChanged { googleFocused = it.isFocused } else Modifier)
+                        .pressable(0.96f, onClick = { google = true })
+                        .clip(RoundedCornerShape(50))
+                        .border(if (googleFocused) 3.dp else 1.dp, if (googleFocused) Color.White else AppText.copy(alpha = 0.35f), RoundedCornerShape(50)),
+                ) {
+                    Text(stringResource(R.string.welcome_google), color = AppText, fontFamily = AppSans,
+                        fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+                if (google) com.music.spotui.ui.components.GoogleSignInDialog(
+                    onEmail = { google = false; onLogin() }, onClose = { google = false })
                 Text(
                     stringResource(R.string.welcome_privacy),
                     color = AppText.copy(alpha = 0.5f), fontFamily = AppSans, fontSize = 13.sp, lineHeight = 18.sp,

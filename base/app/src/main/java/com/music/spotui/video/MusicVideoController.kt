@@ -307,6 +307,8 @@ object MusicVideoController {
         refineJob?.cancel()
         discardRetained()
         wantVideo = wantVideo || on.value
+        // The song under the clip's sound was unheard: the next one is heard, whether it has a clip or not.
+        hush(false)
         if (on.value) { on.value = false; fullscreen.value = false; syncJob?.cancel() }
         warmedFor = null
         player?.let { it.stop(); it.clearMediaItems() }
@@ -967,6 +969,7 @@ object MusicVideoController {
             currentTrackId = trackId
             nextPrepareAt = 0L
             wantVideo = wantVideo || on.value
+            hush(false)
             on.value = false
             fullscreen.value = false
             syncJob?.cancel()

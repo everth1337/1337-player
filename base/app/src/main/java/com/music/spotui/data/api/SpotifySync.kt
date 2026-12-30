@@ -171,10 +171,10 @@ object SpotifySync {
     // Which playlists contain a track, cached per playlist for the session.
     private val membershipCache = ConcurrentHashMap<String, MutableSet<String>>()
 
-    /** Track ids contained in [playlistId] (first call fetches, then cached). */
-    suspend fun playlistTrackIds(context: Context, playlistId: String): Set<String> {
+    /** Track ids contained in [playlistId] (first call fetches, then cached); null when it could not be read. */
+    suspend fun playlistTrackIds(context: Context, playlistId: String): Set<String>? {
         membershipCache[playlistId]?.let { return it }
-        val ids = runCatching { allTracks("spotify:playlist:$playlistId").map { it.uri.substringAfterLast(':') } }.getOrNull() ?: return emptySet()
+        val ids = runCatching { allTracks("spotify:playlist:$playlistId").map { it.uri.substringAfterLast(':') } }.getOrNull() ?: return null
         val set = ConcurrentHashMap.newKeySet<String>().apply { addAll(ids) }
         membershipCache[playlistId] = set
         return set

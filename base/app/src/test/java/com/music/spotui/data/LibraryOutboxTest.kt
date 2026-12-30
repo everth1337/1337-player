@@ -29,6 +29,16 @@ class LibraryOutboxTest {
         assertEquals(emptyMap<String, Boolean>(), LibraryOutbox.Pending("not json").all)
     }
 
+    @Test fun aTapMadeOnlineEndsTheOlderChangeStillWaiting() {
+        val book = LibraryOutbox.Book(null)
+        book.signedIn("a")
+        book.put("spotify:track:x", true)
+        book.put("spotify:track:y", true)
+        assertTrue(book.drop("spotify:track:x")) // unliked online since: the old like must not come back
+        assertTrue(!book.drop("spotify:track:x"))
+        assertEquals(listOf("spotify:track:y" to true), book.due(book.key).toList())
+    }
+
     @Test fun eachAccountKeepsItsOwnChangesAcrossRestartsAndSignOuts() {
         val book = LibraryOutbox.Book(null)
         book.put("spotify:track:before", true) // account not known yet: the session's

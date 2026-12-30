@@ -10,6 +10,8 @@
  */
 package com.music.spotui.ui.immersive.player
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -144,7 +146,15 @@ fun ImmersiveMiniPlayer(modifier: Modifier = Modifier) {
         // The spinner and the button hand over in a short fade, not in one frame.
         com.music.spotui.ui.components.LoadedFade(buffering) { loading ->
         if (loading) {
-            Box(Modifier.size(GLYPH_SLOT), contentAlignment = Alignment.Center) {
+            val hold = stringResource(R.string.immersive_player_pause)
+            Box(
+                Modifier.size(GLYPH_SLOT).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    Haptics.click()
+                    SongPlayer.pause()
+                    vm.updateSongState(cover, vm.currentSongTitle.value, vm.currentSongSinger.value, false, vm.currentSongId.value, vm.currentSongIndex.value, vm.currentSongAlbum.value)
+                }.semantics { contentDescription = hold },
+                contentAlignment = Alignment.Center,
+            ) {
                 CircularProgressIndicator(color = Immersive.Text, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
             }
         } else {

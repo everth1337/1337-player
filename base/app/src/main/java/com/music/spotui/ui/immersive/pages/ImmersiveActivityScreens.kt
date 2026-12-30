@@ -356,7 +356,9 @@ fun ImmersiveEpisodeScreen(navController: NavController, episodeId: String, fall
             }
         }
         if (vm.loading.value) immersiveSongListSkeleton(count = 2, keyPrefix = "episode:loading")
-        if (vm.failed.value) item(key = "failed") { ImmersiveMessageState(stringResource(R.string.episode_not_found)) }
+        if (vm.failed.value) item(key = "failed") {
+            ImmersiveMessageState(stringResource(R.string.page_load_failed), actionLabel = stringResource(R.string.retry_button), onAction = { vm.retry() })
+        }
         episode?.let { ep ->
             if (ep.playedPositionMs > 0 && !finished) item(key = "remaining") {
                 Text(

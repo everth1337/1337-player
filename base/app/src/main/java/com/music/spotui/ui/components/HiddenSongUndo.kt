@@ -22,6 +22,30 @@ import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.tone
 
+/** What was just taken out of the queue, with its Undo; also in the Classic queue sheet, a window over the root. */
+@Composable
+fun QueueUndo(modifier: Modifier = Modifier, bottom: androidx.compose.ui.unit.Dp = 140.dp) {
+    val context = LocalContext.current
+    val host = remember { SnackbarHostState() }
+    val state = com.music.spotui.di.SongPlayer.queueRemoval
+    val removal = state.value
+    LaunchedEffect(removal) {
+        val r = removal ?: return@LaunchedEffect
+        val chosen = host.showSnackbar(
+            message = r.title?.let { context.getString(R.string.queue_removed, it) } ?: context.getString(R.string.queue_cleared),
+            actionLabel = context.getString(R.string.undo),
+            duration = if (r.title == null) SnackbarDuration.Long else SnackbarDuration.Short,
+        )
+        if (chosen == SnackbarResult.ActionPerformed) r.undo()
+        if (state.value === r) state.value = null
+    }
+    Box(modifier.navigationBarsPadding().padding(bottom = bottom, start = 8.dp, end = 8.dp), contentAlignment = Alignment.BottomCenter) {
+        SnackbarHost(host) { data ->
+            Snackbar(snackbarData = data, containerColor = tone(0xFF282828), contentColor = AppText, actionContentColor = AppAccent)
+        }
+    }
+}
+
 /**
  * The confirmation of "Not interested", with its Undo. Drawn by the app's root over both looks
  * (the menu that asked has closed, and so has the player's): above the bars, under nothing.

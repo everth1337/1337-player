@@ -655,6 +655,7 @@ object ConnectMirror {
                 if (!live()) return@withLock
                 // An ad or a reload: the page refuses commands now. Dropped: the page gets the song
                 // again once it is usable ([pageBack]), what the local player does then included.
+                if (MyspotiRuntime.host.asleep) MyspotiRuntime.needPage("a song shown on Spotify")
                 if (!pageUsable()) { log("held: the page is in an ad or reloading"); return@withLock }
                 runCatching { block(live) }.onFailure { log("command failed: ${it.message}") }
                 // Ended while it ran: the ending, queued behind it, puts the page right; nothing more here.

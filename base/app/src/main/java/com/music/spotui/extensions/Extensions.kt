@@ -284,7 +284,7 @@ object Extensions {
     private fun deliverOnline(id: String) {
         val rt = runtimes[id] ?: return
         if (!onlineMarker(id).delete()) return
-        scope.launch { runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_ONLINE, "{}", ONLINE_MS) } }.onSuccess { recheckAfterEvent(id, rt) }.onFailure { failed(id, it.toString()) } }
+        scope.launch { runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_ONLINE, "{}", ONLINE_MS) } }.onSuccess { recheckAfterEvent(id, rt) }.onFailure { eventFailed(id, it) } }
     }
 
     /** The network went (and the extensions' sources are asked again once it is back). */
@@ -504,7 +504,7 @@ object Extensions {
             if (pressed) put("pressed", kotlinx.serialization.json.JsonPrimitive(true))
             if (network) put("network", kotlinx.serialization.json.JsonPrimitive(true))
         }.toString()
-        runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_SETTING, json, SETTING_MS) } }.onSuccess { recheckAfterEvent(id, rt) }.onFailure { failed(id, it.toString()) }
+        runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_SETTING, json, SETTING_MS) } }.onSuccess { recheckAfterEvent(id, rt) }.onFailure { eventFailed(id, it) }
     }
 
     fun logLines(id: String): List<String> = logOf(id).lines()
@@ -1143,7 +1143,7 @@ object Extensions {
             throw e
         } catch (t: Throwable) {
             // Not a failure the sandbox knows: the extension is stopped before it does it again.
-            disable(id, t.toString())
+            if (!rt.closed) disable(id, t.toString())
             return null to Outcome.Bug(t.toString())
         } finally {
             busy.computeIfPresent(id) { _, n -> (n - 1).takeIf { it > 0 } }
@@ -1281,7 +1281,7 @@ object Extensions {
                         val (origin, providerId) = currentOrigin()
                         val json = PlaybackEvent.trackEventJson(track, origin, providerId)
                         runtimes.forEach { (id, rt) ->
-                            scope.launch { runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_TRACK, json, TRACK_MS) } }.onFailure { failed(id, it.toString()) } }
+                            scope.launch { runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_TRACK, json, TRACK_MS) } }.onFailure { eventFailed(id, it) } }
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -1308,7 +1308,7 @@ object Extensions {
                 runtimes.forEach { (id, rt) ->
                     if (rt.listens(ExtensionRuntime.EVENT_PLAYBACK)) runCatching {
                         runInterruptible { rt.emit(ExtensionRuntime.EVENT_PLAYBACK, json, TRACK_MS) }
-                    }.onFailure { failed(id, it.toString()) }
+                    }.onFailure { eventFailed(id, it) }
                 }
             }
         }
@@ -1534,7 +1534,7 @@ object Extensions {
         log(id, "sign-in ${result.id}: ${if (result.url != null) "reached the callback" else result.error}")
         if (result.url != null) dismissSignIn(id)
         val json = kotlinx.serialization.json.Json.encodeToString(app.myspoti.extensions.AuthResult.serializer(), result)
-        scope.launch { runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_AUTH, json, AUTH_MS) } }.onSuccess { recheckAfterEvent(id, rt) }.onFailure { failed(id, it.toString()) } }
+        scope.launch { runCatching { runInterruptible { rt.emit(ExtensionRuntime.EVENT_AUTH, json, AUTH_MS) } }.onSuccess { recheckAfterEvent(id, rt) }.onFailure { eventFailed(id, it) } }
     }
 
     /** Auth, settings and online events can change credentials; do not retain an old inactive probe. */
@@ -1545,6 +1545,11 @@ object Extensions {
         health.forget(id)
         _statuses.value = health.inactiveNow()
         probe(id, rt)
+    }
+
+    /** An event [id] did not take. One called off here (a newer value typed meanwhile) is no failure of its. */
+    private fun eventFailed(id: String, e: Throwable) {
+        if (e !is kotlinx.coroutines.CancellationException && e !is InterruptedException) failed(id, e.toString())
     }
 
     private fun failed(id: String, message: String) {

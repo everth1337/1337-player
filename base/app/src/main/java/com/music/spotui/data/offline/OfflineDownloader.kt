@@ -782,6 +782,8 @@ object OfflineDownloader {
     /** The request, completed by Spotify's track (ISRC, and anything the list lacked). */
     private suspend fun spotifyMeta(r: Request): Meta {
         val api = app.myspoti.host.android.MyspotiRuntime.api
+        // A download the network's return started in the background: the page that is asked may sleep.
+        if (app.myspoti.host.android.MyspotiRuntime.host.asleep) app.myspoti.host.android.MyspotiRuntime.awaitPage(15_000, "a download")
         val uri = "spotify:track:${r.trackId}"
         val t = runCatching { api.catalog.track(uri) }.onFailure { Log.w(TAG, "${r.title}: Spotify track: $it") }.getOrNull()
         val isrc = runCatching { api.catalog.isrc(uri) }.onFailure { Log.w(TAG, "${r.title}: ISRC: $it") }.getOrNull()

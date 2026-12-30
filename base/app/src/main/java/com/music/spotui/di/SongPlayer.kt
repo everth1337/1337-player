@@ -408,6 +408,11 @@ object SongPlayer {
             if (deltaMs > 0 && duration > 0 && getCurrentPosition() + deltaMs >= duration) SongPlayer.next(by = "media session")
             else SongPlayer.skipBy(deltaMs)
         }
+        override fun closedByUser() {
+            if (SoundGate.open) return
+            callPause.userActed()
+            SoundGate.stopped("the app closed")
+        }
         // Row 0 is the song playing: a tap on it changes nothing.
         override fun skipToQueueItem(id: Long) { carQueue.getOrNull(id.toInt() - 1)?.let(SongPlayer::skipTo) }
     }
@@ -550,6 +555,8 @@ object SongPlayer {
         intentUri = ""; intentUntil = 0L
         wantPlayingUntil = 0L; wantPausedUntil = 0L
         SoundGate.stopped("signed out")
+        closeListen()
+        queueRemoval.value = null
         // Its own end puts nothing back on screen: the seq it ends with is no longer the last.
         seekSeq++; seekJob?.cancel(); seekUntil = 0L; seekUri = ""
         stateSeen = false
@@ -690,7 +697,7 @@ object SongPlayer {
         if (id.isBlank()) return
         com.music.spotui.data.preferences.HiddenSongs.hide(Graph.app, song)
         Haptics.confirm()
-        _queue.value.let { it.queued + it.nextUp }.filter { it.provider != LOCAL && it.uri == SPOTIFY_TRACK_PREFIX + id }.forEach(::removeFromQueue)
+        _queue.value.let { it.queued + it.nextUp }.filter { it.provider != LOCAL && it.uri == SPOTIFY_TRACK_PREFIX + id }.forEach(::dropFromQueue)
         LocalPlayer.upcoming().filter { LocalPlayer.spotifyIdOf(it.second) == id }.map { it.first }.sortedDescending().forEach(LocalPlayer::remove)
         val playingNow = if (LocalPlayer.active.value) LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf) == id else trackIdOf(_nowPlaying.value.uri) == id
         if (playingNow) next(by = "not interested")
@@ -1011,7 +1018,7 @@ object SongPlayer {
     /** Adds the time played since the last call; a new [key] closes the previous listen. */
     private fun trackListen(key: String, song: SongsModel?, source: com.music.spotui.data.local.ListenHistory.Source, isPlaying: Boolean) {
         val now = SystemClock.elapsedRealtime()
-        if (listenWasPlaying && listenTickAt > 0) listenPlayedMs += now - listenTickAt
+        if (listenWasPlaying && listenTickAt > 0) { listenPlayedMs += now - listenTickAt; listenHeardAt = System.currentTimeMillis() }
         val history = com.music.spotui.data.local.ListenHistory
         if (key != listenKey) {
             listenOf(listenPlayedMs)?.let(history::record)
@@ -1035,12 +1042,24 @@ object SongPlayer {
         listenWasPlaying = isPlaying
     }
 
+    /** When the listen going on was last heard: it is dated then, not when the next song starts (hours or a New Year later). */
+    private var listenHeardAt = 0L
+
+    /** The listen going on ends with the account it was heard on: left open, it went into the next account's history. */
+    private fun closeListen() {
+        if (listenWasPlaying && listenTickAt > 0) { listenPlayedMs += SystemClock.elapsedRealtime() - listenTickAt; listenHeardAt = System.currentTimeMillis() }
+        val history = com.music.spotui.data.local.ListenHistory
+        listenOf(listenPlayedMs)?.let { runCatching { history.record(it) } }
+        history.dropUnfinished()
+        listenKey = ""; listenSong = null; listenPlayedMs = 0; listenKeptMs = 0; listenTickAt = 0; listenWasPlaying = false; listenHeardAt = 0
+    }
+
     /** How much of the listen going on is kept aside ([com.music.spotui.data.local.ListenHistory.keepUnfinished]). */
     private var listenKeptMs = 0L
 
     private fun listenOf(playedMs: Long) = listenSong?.let { s ->
         com.music.spotui.data.local.ListenHistory.Listen(
-            System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, playedMs, listenSource,
+            listenHeardAt.takeIf { it > 0 } ?: System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, playedMs, listenSource,
             com.music.spotui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
         )
     }
@@ -1050,8 +1069,18 @@ object SongPlayer {
     /** Runs an API call off the caller, logging failures instead of crashing the UI. */
     private fun command(onFailure: (Throwable) -> Unit = {}, block: suspend () -> Unit) {
         scope.launch {
+            awaitAwake("a command")
             runCatching { block() }.onFailure { Log.w(TAG, "command failed: ${it.message}"); onFailure(it) }
         }
+    }
+
+    /**
+     * A page put to sleep, or just waking up, is waited for: a queue edit or the repeat button tapped
+     * as the app came back was answered "not ready" and lost. A page that is there costs nothing.
+     */
+    private suspend fun awaitAwake(why: String) {
+        if (api.ready.value || !MyspotiRuntime.isStarted) return
+        MyspotiRuntime.awaitPage(READY_WAIT_MS, why)
     }
 
     private val transportLock = kotlinx.coroutines.sync.Mutex()
@@ -1601,13 +1630,14 @@ object SongPlayer {
      * on after its last song [t] ([trackId]) as after a song played alone (its autoplay), from the
      * song's last second; the song it moves on to is asked to the extensions again (backToExtensions).
      */
-    fun continueOnSpotify(t: com.music.spotui.data.local.LocalTrack, trackId: String) {
-        if (trackId.isBlank() || com.music.spotui.data.DataSaver.active) return
+    fun continueOnSpotify(t: com.music.spotui.data.local.LocalTrack, trackId: String): Boolean {
+        if (trackId.isBlank() || com.music.spotui.data.DataSaver.active) return false
         app.myspoti.host.android.Logbook.log("local: queue ended, Spotify continues")
         spotifyFallbackId = trackId
         val end = (t.durationMs.takeIf { it > 0 } ?: LocalPlayer.duration()) - END_LEAD_MS
         playSong(buildSpotifyPlayQuery(trackId, t.title, t.artist), contextUri = SPOTIFY_TRACK_PREFIX + trackId,
             positionMs = end.takeIf { it > 0 }, askExtensions = false)
+        return true
     }
 
     private const val POSITION_SAVE_MS = 10_000L
@@ -1876,6 +1906,17 @@ object SongPlayer {
         }
     }
 
+    /**
+     * The user picked something to hear ([what]), on a way that does not go through [playSong] or
+     * [play]: without it a song tapped in a playlist while music was paused, asked to the
+     * extensions, was only put there paused (2.6.0).
+     */
+    fun picked(what: String) {
+        userActed()
+        callPause.userActed()
+        SoundGate.asked(what)
+    }
+
     fun pause(by: String = "user") {
         app.myspoti.host.android.Logbook.log("pause asked by $by")
         if (by == BY_CALL) SoundGate.held(by)
@@ -1921,7 +1962,8 @@ object SongPlayer {
         intendPaused()
         positionMs = getCurrentPosition(); positionAt = SystemClock.elapsedRealtime(); playing = false
         // A page asleep plays nothing: there is nothing to pause, and no reason to wake it.
-        if (send && !MyspotiRuntime.host.asleep) { transport(pullBack = false, wakes = false) { api.player.pause() }; jamFollowUp(wantPaused = true) }
+        // One with a play or a skip on its way to it is about to wake: the pause goes after them.
+        if (send && (!MyspotiRuntime.host.asleep || transportsInFlight.get() > 0)) { transport(pullBack = false, wakes = false) { api.player.pause() }; jamFollowUp(wantPaused = true) }
     }
 
     /**
@@ -2228,6 +2270,7 @@ object SongPlayer {
      */
     fun shufflePlay(songs: List<SongsModel>, askExtensions: Boolean = true) {
         if (songs.isEmpty()) return
+        picked("a list shuffled")
         val first = if (askExtensions && com.music.spotui.extensions.Extensions.hasAudioSource()) com.music.spotui.extensions.AudioRoute.shufflePick(songs) else null
         if (askExtensions && first == null) com.music.spotui.extensions.Extensions.audioSkipped()?.let {
             app.myspoti.host.android.Logbook.log("audio: $it, Spotify shuffles the list")
@@ -2623,6 +2666,7 @@ object SongPlayer {
         val track = uri.startsWith(SPOTIFY_TRACK_PREFIX)
         if (track) likedTaps.tryEmit(trackIdOf(uri) to on)
         val write = libraryWrites.incrementAndGet()
+        lastWrite[uri] = write
         // No connection: the change stays on screen and is sent when the network is back.
         if (!com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)) {
             com.music.spotui.data.LibraryOutbox.put(uri, on)
@@ -2631,6 +2675,8 @@ object SongPlayer {
             // network coming up: a network already there (or the data saver turned off) never reports one.
             return
         }
+        // An older tap on it still kept for later would be sent after this one and undo it.
+        com.music.spotui.data.LibraryOutbox.drop(uri)
         // An artist unfollowed, an album or a show removed: out of the Library's list at once.
         // Spotify's list (libraryV3) trails the write by seconds, so the artist stayed there and a
         // reload brought it back, as if the button did nothing (reported); playlists already did this.
@@ -2641,6 +2687,7 @@ object SongPlayer {
             libraryLock.withLock {
                 runCatching { writeLibrary(uri, on) }.onSuccess {
                     app.myspoti.host.android.Logbook.log("library: $uri ${if (on) "saved" else "removed"} on Spotify")
+                    if (track && !on) Graph.api.forgetLiked(trackIdOf(uri))
                     if (track) likedChanges.value++
                     listEdit?.let(com.music.spotui.data.api.LibraryEdits::confirm)
                     // Followed or saved: the Library reads its list again once Spotify has it.
@@ -2654,8 +2701,8 @@ object SongPlayer {
                         com.music.spotui.data.LibraryOutbox.put(uri, on)
                         return@withLock
                     }
-                    if (write == libraryWrites.get()) {
-                        intentUntil = 0
+                    if (lastWrite[uri] == write) {
+                        if (intentUri == uri) intentUntil = 0
                         onLibraryItem(uri, !on)
                         if (track) likedTaps.tryEmit(trackIdOf(uri) to !on)
                         android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.library_change_failed, android.widget.Toast.LENGTH_SHORT).show()
@@ -2666,6 +2713,8 @@ object SongPlayer {
     }
     private val libraryLock = kotlinx.coroutines.sync.Mutex()
     private val libraryWrites = java.util.concurrent.atomic.AtomicInteger()
+    /** The newest change of each item: another item's like does not keep a refused one from being undone. */
+    private val lastWrite = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private suspend fun writeLibrary(uri: String, on: Boolean) {
         if (uri.startsWith("spotify:playlist:")) {
@@ -2678,7 +2727,8 @@ object SongPlayer {
     /** The library changes made offline ([com.music.spotui.data.LibraryOutbox]), sent once Spotify is reachable. */
     fun startLibraryOutbox(context: Context) {
         com.music.spotui.data.LibraryOutbox.init(context, scope,
-            sender = { uri, on -> libraryLock.withLock { writeLibrary(uri, on) }; if (uri.startsWith(SPOTIFY_TRACK_PREFIX)) likedChanges.value++ },
+            sender = { uri, on -> libraryLock.withLock { writeLibrary(uri, on) }
+                if (uri.startsWith(SPOTIFY_TRACK_PREFIX)) { if (!on) Graph.api.forgetLiked(trackIdOf(uri)); likedChanges.value++ } },
             // The engine is started after the app's graph: wait for it, then for Spotify to answer,
             // then for the session's account (unknown after a session lost: it may be another one).
             ready = { awaitEngine(); MyspotiRuntime.needPage("a like to send"); api.ready.first { it }; com.music.spotui.data.api.ProfileCache.awaitId(context, ACCOUNT_WAIT_MS) },
@@ -2849,6 +2899,8 @@ object SongPlayer {
             LocalPlayer.stop()
             command(onFailure = { transferFailed(device) }) {
                 api.devices.transfer(device.id)
+                // The page may have been waited for: paused meanwhile, the device stays silent too.
+                if (wasPlaying && !SoundGate.open) return@command
                 api.player.play(context, trackUri = track.takeIf { it != context }, positionMs = at)
                 if (!wasPlaying) api.player.pause()
             }
@@ -2920,7 +2972,14 @@ object SongPlayer {
     private val sleepRunnable = Runnable {
         _sleepEndsAt.value = null
         // The fade ends in the pause itself.
-        if (sleepFade?.isActive != true) pauseSilently()
+        if (sleepFade?.isActive != true) sleepNow()
+    }
+
+    /** The sleep timer's end. A call under way gives the music back after it no more: it came back in the night. */
+    private fun sleepNow() {
+        callPause.userActed()
+        SoundGate.stopped("sleep timer")
+        pauseSilently()
     }
     private val sleepFadeRunnable = Runnable { startSleepFade() }
     private var sleepFade: kotlinx.coroutines.Job? = null
@@ -3003,7 +3062,7 @@ object SongPlayer {
             if (moved || atEnd) {
                 sleepTrackId = null
                 _sleepEndsAt.value = null
-                pauseSilently()
+                sleepNow()
                 return
             }
             main.postDelayed(this, 250)
@@ -3044,7 +3103,7 @@ object SongPlayer {
      */
     private val queueLock = kotlinx.coroutines.sync.Mutex()
     private fun queueCommand(block: suspend () -> Unit) {
-        scope.launch { queueLock.withLock { runCatching { block() }.onFailure { Log.w(TAG, "queue edit failed: ${it.message}") } } }
+        scope.launch { queueLock.withLock { awaitAwake("a queue edit"); runCatching { block() }.onFailure { Log.w(TAG, "queue edit failed: ${it.message}") } } }
     }
 
     private const val QUEUE_ECHO_MS = 2_500L
@@ -3155,9 +3214,36 @@ object SongPlayer {
 
     /** "Clear queue": drops the tracks the user queued (not the context's next ones). */
     fun clearQueue() {
-        if (LocalPlayer.active.value) { LocalPlayer.clearQueued(); return }
+        if (LocalPlayer.active.value) {
+            val gone = LocalPlayer.clearQueued()
+            if (gone.isNotEmpty()) queueRemoval.value = QueueRemoval(null) { if (LocalPlayer.active.value) LocalPlayer.putBack(gone) }
+            return
+        }
+        val gone = _queue.value.queued
         _queue.value = _queue.value.copy(queued = emptyList())
-        command { api.player.clearQueue() }
+        // In turn with the other edits: its Undo must come after it.
+        queueCommand {
+            api.player.clearQueue()
+            awaitQueue { it.queued.isEmpty() }
+        }
+        if (gone.isNotEmpty()) queueRemoval.value = QueueRemoval(null) { returnToQueue(gone, null) }
+    }
+
+    /** What the user just took out of the queue ([title] null: all of it), shown with its [undo] ([com.music.spotui.ui.components.QueueUndo]). */
+    class QueueRemoval(val title: String?, val undo: () -> Unit)
+    val queueRemoval = mutableStateOf<QueueRemoval?>(null)
+
+    /** Spotify's queue takes songs at its end only: [items] go there, a single one then before [follower] as it was. */
+    private fun returnToQueue(items: List<QueueItem>, follower: QueueItem?) {
+        if (LocalPlayer.active.value) return
+        queueMove {
+            api.player.addToQueue(items.map { it.uri })
+            val uri = items.singleOrNull()?.uri
+            val added = awaitQueue { q -> items.all { i -> q.queued.any { it.uri == i.uri } } }?.queued?.lastOrNull { it.uri == uri } ?: return@queueMove
+            val t = follower?.let(::apiItem)?.takeIf { it.uid != added.uid } ?: return@queueMove
+            api.player.moveInQueue(added, t, false)
+            awaitQueue { placed(it, added.uri, t.uri, false) }
+        }
     }
 
     /**
@@ -3268,7 +3354,20 @@ object SongPlayer {
         }
     }
 
+    /** The user takes [item] out of the queue; it can be put back ([queueRemoval]). */
     fun removeFromQueue(item: QueueItem) {
+        if (item.provider == LOCAL) {
+            val gone = localIndex(item)?.let(LocalPlayer::remove) ?: return
+            queueRemoval.value = QueueRemoval(item.song.title) { if (LocalPlayer.active.value) LocalPlayer.putBack(listOf(gone)) }
+            return
+        }
+        val queued = _queue.value.queued
+        val follower = queued.indexOf(item).takeIf { it >= 0 }?.let { queued.getOrNull(it + 1) }
+        dropFromQueue(item)
+        queueRemoval.value = QueueRemoval(item.song.title) { returnToQueue(listOf(item), follower) }
+    }
+
+    private fun dropFromQueue(item: QueueItem) {
         // Found now, as for skipTo: with the index the row was reported with, a swipe right after a
         // drag removed whichever song had taken that place.
         if (item.provider == LOCAL) { localIndex(item)?.let(LocalPlayer::remove); return }

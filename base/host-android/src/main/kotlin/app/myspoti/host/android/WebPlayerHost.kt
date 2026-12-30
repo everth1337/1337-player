@@ -101,6 +101,13 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     /** How the sign-in page is opening: the UI covers it while it loads and shows an error if it fails. */
     val loginLoad: StateFlow<LoginLoad> = _loginLoad
 
+    private val _googleAsked = MutableStateFlow(false)
+
+    /** "Continue with Google" was tapped on the sign-in page: Google refuses it here, the app says what works. */
+    val googleAsked: StateFlow<Boolean> = _googleAsked
+
+    fun googleAnswered() { _googleAsked.value = false }
+
     /** Fires after each Web Player page load; the API injects the bridge then. */
     var onPageLoaded: (() -> Unit)? = null
 
@@ -443,6 +450,13 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val host = request.url.host.orEmpty()
+                // Google does not sign in from a page inside an app: the page stays where it is, and the
+                // user is shown the way that works instead of Google's refusal.
+                if (request.isForMainFrame && LoginLoad.isGoogleSignIn(request.url.toString())) {
+                    Logbook.log("sign-in: Google asked for, not possible in an app's page")
+                    _googleAsked.value = true
+                    return true
+                }
                 // Stay on Spotify's own pages (player, login, consent); open nothing else.
                 // Exact or subdomain match: "evilspotify.com" must not count as Spotify.
                 val allowed = listOf("spotify.com", "spotify.net", "scdn.co", "google.com", "facebook.com", "apple.com")

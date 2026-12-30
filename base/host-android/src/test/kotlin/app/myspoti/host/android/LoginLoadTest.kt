@@ -23,6 +23,25 @@ class LoginLoadTest {
         assertTrue(LoginLoad.isLoginUrl("https://appleid.apple.com/auth/authorize"))
     }
 
+    @Test fun `the way to Google's sign-in is known, on Spotify's page and on Google's`() {
+        assertTrue(LoginLoad.isGoogleSignIn("https://accounts.spotify.com/ru/login/google?continue=https%3A%2F%2Fopen.spotify.com%2F&flow_ctx=4fc6"))
+        assertTrue(LoginLoad.isGoogleSignIn("https://accounts.spotify.com/login/google"))
+        assertTrue(LoginLoad.isGoogleSignIn("https://accounts.spotify.com/pt-BR/login/google/"))
+        assertTrue(LoginLoad.isGoogleSignIn("https://accounts.google.com/o/oauth2/v2/auth?client_id=1"))
+        assertTrue(LoginLoad.isGoogleSignIn("https://accounts.google.com/v3/signin/rejected"))
+    }
+
+    @Test fun `the other sign-in steps go on as before`() {
+        assertFalse(LoginLoad.isGoogleSignIn("https://accounts.spotify.com/ru/login?continue=https%3A%2F%2Faccounts.google.com%2F"))
+        assertFalse(LoginLoad.isGoogleSignIn("https://accounts.spotify.com/ru/login/facebook"))
+        assertFalse(LoginLoad.isGoogleSignIn("https://accounts.spotify.com/ru/login/apple"))
+        assertFalse(LoginLoad.isGoogleSignIn("https://www.google.com/recaptcha/enterprise/anchor"))
+        assertFalse(LoginLoad.isGoogleSignIn("https://accounts.google.com.evil.example/"))
+        assertFalse(LoginLoad.isGoogleSignIn("https://open.spotify.com/login/google"))
+        assertFalse(LoginLoad.isGoogleSignIn(null))
+        assertFalse(LoginLoad.isGoogleSignIn("not a url at all"))
+    }
+
     @Test fun `the player is not a login page, whatever its query says`() {
         assertFalse(LoginLoad.isLoginUrl("https://open.spotify.com/"))
         assertFalse(LoginLoad.isLoginUrl("https://open.spotify.com/intl-es/?flow_ctx=36e1%3A1792946057&ubi=CAIQ"))

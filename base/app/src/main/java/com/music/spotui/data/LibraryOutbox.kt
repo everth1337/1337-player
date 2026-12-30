@@ -32,6 +32,7 @@ object LibraryOutbox {
         /** The newest tap on [uri]: it moves to the end, the earlier one is forgotten. */
         fun put(uri: String, saved: Boolean) { items.remove(uri); items[uri] = saved }
         fun sent(uri: String, saved: Boolean) { if (items[uri] == saved) items.remove(uri) }
+        fun drop(uri: String): Boolean = items.remove(uri) != null
         fun text(): String = JSONObject(items as Map<*, *>).toString()
     }
 
@@ -60,6 +61,8 @@ object LibraryOutbox {
         val keptForOthers: Int get() = lists.filterKeys { it != key }.values.sumOf { it.all.size }
 
         fun put(uri: String, saved: Boolean) = list(key).put(uri, saved)
+        /** [uri] was changed online since: what waits for it is over. True when something waited. */
+        fun drop(uri: String): Boolean = lists[key]?.drop(uri) == true
         fun sent(key: String, uri: String, saved: Boolean) {
             lists[key]?.let { it.sent(uri, saved); if (it.all.isEmpty()) lists.remove(key) }
         }
@@ -175,6 +178,8 @@ object LibraryOutbox {
             request()
         }
 
+        fun drop(uri: String) = synchronized(book) { claim(); if (book.drop(uri)) save(book.text()) }
+
         fun signedOut() = synchronized(book) { book.signedOut(); save(book.text()) }
 
         val waiting: Int get() = synchronized(book) { claim(); book.due(book.key).size }
@@ -209,6 +214,8 @@ object LibraryOutbox {
             for ((uri, saved) in due) {
                 // Another account signed in meanwhile: its own list, in a new round.
                 if (synchronized(book) { claim(); book.key } != key) return Outcome.AGAIN
+                // Changed again meanwhile: the newer tap is the one that counts.
+                if (synchronized(book) { book.due(key)[uri] } != saved) continue
                 val error = try { send(uri, saved); null } catch (e: CancellationException) { throw e } catch (e: Exception) { e }
                 if (error == null) {
                     synchronized(book) { book.sent(key, uri, saved); save(book.text()) }
@@ -233,6 +240,8 @@ object LibraryOutbox {
     @Volatile private var sync: Sync? = null
 
     fun put(uri: String, saved: Boolean) { sync?.put(uri, saved) }
+    /** [uri] is being changed online: an older change kept for it is forgotten. */
+    fun drop(uri: String) { sync?.drop(uri) }
     /** Sends what waits (one worker: see [Sync]). */
     fun request() { sync?.request() }
     /** At sign-out: the account's changes stay its own, the next account starts with none. */

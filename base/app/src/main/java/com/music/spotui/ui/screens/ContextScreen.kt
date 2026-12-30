@@ -392,7 +392,7 @@ class ContextViewModel(
         // A11: Spotify refuses an edit to a list the user cannot change, so the entry is only
         // offered where it would work (own and collaborative playlists, as Spotify itself).
         if (p.type == "playlist") editableContext.value = withContext(Dispatchers.IO) {
-            runCatching { EditablePlaylists.load().any { it.id == p.uri.substringAfterLast(':') } }.getOrDefault(false)
+            runCatching { p.uri.substringAfterLast(':') in EditablePlaylists.ids() }.getOrDefault(false)
         }
         if (p.type == "playlist" && !p.isBlend) members.value = withContext(Dispatchers.IO) {
             runCatching { MyspotiRuntime.api.playlists.members(p.uri) }.getOrDefault(emptyList())
@@ -581,6 +581,7 @@ class ContextViewModel(
         // player from there, like downloads; it has nothing for the picked song, Spotify plays.
         if (!limited && com.music.spotui.extensions.Extensions.hasAudioSource()) {
             val shuffle = state.shuffle.value
+            SongPlayer.picked("a song of a list")
             SongPlayer.playThroughExtensions(song.spotifyTrackId, song, p.name, { playOnSpotify(p, song, sort) }) { isLatest, _ ->
                 com.music.spotui.extensions.ExtensionAudio.playList(sort.apply(p.tracks), song, p.name, shuffle, p.uri, isLatest)
             }

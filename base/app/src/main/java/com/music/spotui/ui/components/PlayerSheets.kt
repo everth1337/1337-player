@@ -487,6 +487,50 @@ private object JamLinks {
 
 // ── Sleep timer ──
 
+/** A sleep timer's time left: "9:05", "1:02:03". */
+internal fun sleepClock(ms: Long): String {
+    val s = (ms.coerceAtLeast(0L) + 999) / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/** What the sleep timer set now has left, each second; "end of track" for that choice; null: off. */
+@Composable
+internal fun sleepTimerLeft(): String? {
+    val ends = SongPlayer.sleepEndsAt.value ?: return null
+    if (ends < 0) return stringResource(R.string.context_menu_sleep_timer_end_of_track)
+    val left by androidx.compose.runtime.produceState(ends - android.os.SystemClock.elapsedRealtime(), ends) {
+        while (true) {
+            value = ends - android.os.SystemClock.elapsedRealtime()
+            // On the second: the last digit changes evenly.
+            kotlinx.coroutines.delay((value % 1000).let { if (it <= 0) 1000 else it })
+        }
+    }
+    return sleepClock(left)
+}
+
+/** The sleep timer in the player, with its time left: a tap opens its choices. */
+@Composable
+internal fun SleepTimerNote(tint: Color, accent: Color) {
+    var open by remember { mutableStateOf(false) }
+    if (open) {
+        if (com.music.spotui.ui.navigation.isImmersive()) com.music.spotui.ui.immersive.sheets.ImmersiveSleepTimerSheet { open = false }
+        else SleepTimerSheet { open = false }
+    }
+    val left = sleepTimerLeft() ?: return
+    val label = stringResource(R.string.context_menu_sleep_timer)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50)).background(accent.copy(alpha = 0.16f))
+            .clickable(onClickLabel = label) { open = true }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Icon(Icons.Outlined.Timer, contentDescription = label, tint = tint, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(left, color = tint, fontSize = 12.sp, maxLines = 1)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SleepTimerSheet(onDismiss: () -> Unit) {
@@ -498,6 +542,12 @@ fun SleepTimerSheet(onDismiss: () -> Unit) {
                 color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
+            sleepTimerLeft()?.let { left ->
+                Text(
+                    stringResource(R.string.sleep_timer_left, left), color = AppText.copy(alpha = 0.7f), fontSize = 14.sp,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                )
+            }
             val endOfTrack = stringResource(R.string.context_menu_sleep_timer_end_of_track)
             val options = buildList {
                 for (m in listOf(5, 10, 15, 30, 45)) add(stringResource(R.string.sleep_minutes, m) to m)
@@ -591,6 +641,7 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                 }
                 item(key = "queue") { QueueList(q, contextName, editing, listState) }
             }
+            QueueUndo(Modifier.fillMaxWidth(), bottom = 0.dp)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -986,9 +1037,7 @@ private fun SheetHeader(text: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeToRemove(item: SongPlayer.QueueItem) {
-    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-        if (v != SwipeToDismissBoxValue.Settled) { SongPlayer.removeFromQueue(item); true } else false
-    })
+    val dismiss = rememberQueueSwipe { SongPlayer.removeFromQueue(item) }
     SwipeToDismissBox(
         state = dismiss,
         backgroundContent = { Box(Modifier.fillMaxWidth().fillMaxHeight().background(Color(0xFF7A1F1F))) },

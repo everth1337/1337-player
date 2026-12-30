@@ -159,7 +159,7 @@ object LocalPlayer {
             // A station's server that closes the stream: a drop like any other, never "the end".
             val station = current()?.takeIf { it.isRadio }
             if (state == Player.STATE_ENDED && station != null) { reconnectRadio(p, station); return }
-            if (state == Player.STATE_ENDED && !playAgain(p)) atEnd(p)
+            if (state == Player.STATE_ENDED && !playAgain(p) && !atEnd(p)) queueOver(p)
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             log("playWhenReady $playWhenReady (${PLAY_WHEN_READY_REASONS.getOrElse(reason - 1) { "reason $reason" }})")
@@ -198,8 +198,12 @@ object LocalPlayer {
             handler.removeCallbacks(radioSteady)
             if (isPlaying && current()?.isRadio == true) handler.postDelayed(radioSteady, RADIO_STEADY_MS)
         }
-        override fun onPlaybackSuppressionReasonChanged(reason: Int) =
+        override fun onPlaybackSuppressionReasonChanged(reason: Int) {
             log("suppressed: ${if (reason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) "no" else "reason $reason"}")
+            // Another app has the sound for a moment (a voice message, directions): this player waits
+            // with playWhenReady still true, and the song fading out, which has no focus of its own, played on.
+            if (exo === p) outgoing?.playWhenReady = p.playWhenReady && reason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        }
 
         // The next song an extension streams is asked for as soon as this one starts: it then
         // starts at once instead of waiting for the extension when this one ends.
@@ -627,7 +631,7 @@ object LocalPlayer {
         if (m != null && m.state >= MixState.MIXING) return mixing(m)
         if (!p.isPlaying) return false
         val next = p.nextMediaItemIndex
-        val canMix = next != C.INDEX_UNSET && !LocalRepeat.loopsSong(repeat, p.mediaItemCount) && p.playWhenReady
+        val canMix = next != C.INDEX_UNSET && !LocalRepeat.loopsSong(repeat, p.mediaItemCount) && p.playWhenReady && !lastBeforeSleep()
         if (!canMix) { if (m != null) cancelMix("no next song"); whyNot(null); return true }
         val nextId = p.getMediaItemAt(next).mediaId
         // The next song changed (queue edited): the deck prepared for another one goes.
@@ -1089,7 +1093,7 @@ object LocalPlayer {
         var plan = run.plan
         val a = run.a
         if (run.state == MixState.MIXING && a != null) {
-            if (d.playWhenReady && MixPreparation.preserveOutgoing(d.isPlaying, a.isPlaying)) {
+            if (d.playWhenReady && d.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && MixPreparation.preserveOutgoing(d.isPlaying, a.isPlaying)) {
                 if (!run.bufferedHold) com.music.spotui.automix.AutoMix.journal("incoming deck buffering: keeping the outgoing song")
                 run.bufferedHold = true
                 a.volume = (a.volume + 0.04f).coerceAtMost(1f); d.volume = 0f
@@ -1360,6 +1364,8 @@ object LocalPlayer {
     private var fadeMs = 0L
     private var startingFade = false
     private var preparingFade = false
+    /** The copy being made ready for a fade; a skip, a seek or another list calls it off ([endFade]). */
+    private var pendingFade: ExoPlayer? = null
     /** The queue row (by identity: a remove or reorder moves indexes) whose end must not fade (the user sought into its tail, or the fade failed). */
     private var noFadeFor: LocalTrack? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1372,7 +1378,8 @@ object LocalPlayer {
                 val t = CrossfadeRamp.progress(p.currentPosition, fadeMs)
                 p.volume = CrossfadeRamp.incomingGain(t)
                 outgoing?.volume = CrossfadeRamp.outgoingGain(t)
-                if (t >= 1f) endFade() else handler.postDelayed(this, 40)
+                // Paused in the middle: nothing moves until the play that starts this again (onIsPlayingChanged).
+                if (t >= 1f) endFade() else if (p.playWhenReady) handler.postDelayed(this, 40)
                 return
             }
             if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {
@@ -1388,7 +1395,10 @@ object LocalPlayer {
 
     private fun canFade(p: ExoPlayer): Boolean =
         CrossfadePref.seconds > 0 && !LocalRepeat.loopsSong(repeat, p.mediaItemCount) && p.nextMediaItemIndex != C.INDEX_UNSET &&
-            p.currentMediaItem != null && p.playWhenReady && !CastPlayback.active
+            p.currentMediaItem != null && p.playWhenReady && !CastPlayback.active && !lastBeforeSleep()
+
+    /** The sleep timer ends with this song: it plays to its own end, with nothing mixed into it. */
+    private fun lastBeforeSleep() = SongPlayer.sleepEndsAt.value == -1L
 
     /** How long a crossfade's copy of the song may take to be ready, on Wi-Fi and on a metered network. */
     private const val FADE_READY_MS = 1_500L
@@ -1403,13 +1413,14 @@ object LocalPlayer {
         if (fade < 500) return
         preparingFade = true
         val out = build(false)
+        pendingFade = out
         out.volume = 1f
         // The copy starts a little ahead of the main player: it is heard once it is ready.
         out.setMediaItem(item, p.currentPosition + 300)
         out.addListener(object : Player.Listener {
             private var aligned = false
             override fun onPlaybackStateChanged(state: Int) {
-                if (state != Player.STATE_READY || exo == null) return
+                if (state != Player.STATE_READY || exo == null || pendingFade !== out) return
                 val main = exo ?: return
                 // Ready later than its lead (an extension's stream opened at an offset can take a
                 // second): started there, the copy would play again what was just heard. Moved
@@ -1420,8 +1431,8 @@ object LocalPlayer {
                     return
                 }
                 out.removeListener(this)
-                preparingFade = false
-                if (!active.value || main.currentMediaItemIndex != index || !main.playWhenReady || !canFade(main)) return out.release()
+                preparingFade = false; pendingFade = null
+                if (!active.value || current() !== song || main.currentMediaItemIndex != index || !main.playWhenReady || !canFade(main)) return out.release()
                 // What is left of the song now, not when the copy was asked for: a longer fade would
                 // run past the copy's end, the next song not yet at full volume.
                 val length = minOf(fade, (main.duration - main.currentPosition).coerceAtLeast(0))
@@ -1432,6 +1443,7 @@ object LocalPlayer {
                 main.volume = 0f
                 main.seekToNextMediaItem()
                 startingFade = false
+                if (outgoing !== out) return
                 // After the switch, synchronously: the screens' state still shows the song fading out.
                 SongPlayer.onLocalFade(true)
                 log("crossfade $length ms")
@@ -1439,7 +1451,7 @@ object LocalPlayer {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 // Could not start the copy: this song ends as usual.
-                preparingFade = false; noFadeFor = song; out.release()
+                if (pendingFade === out) { preparingFade = false; pendingFade = null; noFadeFor = song; out.release() }
             }
         })
         out.prepare()
@@ -1449,9 +1461,9 @@ object LocalPlayer {
         // starts later and is shorter, see its length above), and said in the log.
         val ready = if (com.music.spotui.data.DataSaver.metered) FADE_READY_METERED_MS else FADE_READY_MS
         handler.postDelayed({
-            if (preparingFade && outgoing == null) {
+            if (pendingFade === out) {
                 log("crossfade: the song's second stream not ready in $ready ms, no fade")
-                preparingFade = false; noFadeFor = song; out.release()
+                preparingFade = false; pendingFade = null; noFadeFor = song; out.release()
             }
         }, ready)
     }
@@ -1459,6 +1471,9 @@ object LocalPlayer {
     /** Ends a fade (done, or interrupted by a skip/seek/stop): the copy goes, the main player is at full volume. */
     private fun endFade() {
         handler.removeCallbacks(tick)
+        // A copy still loading: ready later, it would take the song just picked or restarted to the next one.
+        pendingFade?.release()
+        pendingFade = null; preparingFade = false
         outgoing?.let { it.stop(); it.release() }
         if (outgoing != null) SongPlayer.onLocalFade(false)
         outgoing = null
@@ -1483,11 +1498,38 @@ object LocalPlayer {
         if (CastPlayback.active) return CastPlayback.play()
         val p = exo ?: return
         if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) { log("resume after an error: preparing again"); p.prepare() }
+        // At its end a play alone does nothing either.
+        if (p.playbackState == Player.STATE_ENDED && p.mediaItemCount > 0) {
+            if (current()?.isRadio == true) { p.seekTo(p.currentMediaItemIndex, 0L); p.prepare() }
+            else {
+                p.play()
+                // A song queued since; else its song radio or Spotify goes on; else the queue plays again from its first song.
+                if (p.hasNextMediaItem()) p.seekToNextMediaItem()
+                else {
+                    if (atEnd(p)) return
+                    log("play after the queue's end: from its first song")
+                    p.seekTo(0, 0L)
+                }
+            }
+        }
         p.play()
     }
+
+    /** The last song ended and nothing goes on after it: paused there, music is over until asked for. */
+    private fun queueOver(p: ExoPlayer) {
+        if (exo !== p || CastPlayback.active) return
+        log("the queue ended")
+        endedPlaying = p.playWhenReady
+        SoundGate.stopped("the queue ended")
+        p.pause()
+    }
+    /** The queue played to its end, nobody paused it: Previous and Next play again from there, as while it played. */
+    private var endedPlaying = false
+    private fun playedToEnd(p: ExoPlayer) = endedPlaying && p.playbackState == Player.STATE_ENDED && !CastPlayback.active
+
     /** The sleep timer's fade: the player's volume (a crossfade owns it while it runs, the fade then goes on after it). */
     fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }
-    fun pause() { if (CastPlayback.active) CastPlayback.pause() else exo?.pause() }
+    fun pause() { endedPlaying = false; if (CastPlayback.active) CastPlayback.pause() else exo?.pause() }
     fun next() {
         // In the first half of a crossfade the main player is on the next song already, while the
         // screens (and the ear) are still on the one going out: a skip there went two songs on.
@@ -1505,22 +1547,29 @@ object LocalPlayer {
         endFade()
         cancelOnce("next")
         exo?.let {
-            if (it.hasNextMediaItem()) { com.music.spotui.extensions.Extensions.skipAsked("forward"); it.seekToNextMediaItem() }
+            val again = playedToEnd(it)
+            if (again) SoundGate.asked("next after the queue's end")
+            if (it.hasNextMediaItem()) { com.music.spotui.extensions.Extensions.skipAsked("forward"); it.seekToNextMediaItem(); if (again) it.play() }
             // A queue of one song repeated (see LocalRepeat): Next plays it again, as the queue's wrap would.
-            else if (repeat == LocalRepeat.ALL) { com.music.spotui.extensions.Extensions.skipAsked("forward"); it.seekTo(0, 0L) }
+            else if (repeat == LocalRepeat.ALL) { com.music.spotui.extensions.Extensions.skipAsked("forward"); it.seekTo(0, 0L); if (again) it.play() }
             else if (atEnd(it)) com.music.spotui.extensions.Extensions.skipAsked("forward")
+            else if (again) SoundGate.stopped("the queue ended")
         }
     }
     fun previous() {
+        moveOnWhenReady = false
         endFade()
         cancelOnce("previous")
         exo?.let {
+            val again = playedToEnd(it)
             if (position() > 3000 || !it.hasPreviousMediaItem()) seekTo(0)
             else { com.music.spotui.extensions.Extensions.skipAsked("backward"); it.seekToPreviousMediaItem() }
+            if (again) { SoundGate.asked("previous after the queue's end"); it.play() }
         }
     }
     /** Back to the song before the current one, wherever this one is (a previous asked on another device). */
     fun previousItem() {
+        moveOnWhenReady = false
         endFade()
         cancelOnce("previous")
         exo?.let { if (it.hasPreviousMediaItem()) { com.music.spotui.extensions.Extensions.skipAsked("backward"); it.seekToPreviousMediaItem() } }
@@ -1536,6 +1585,7 @@ object LocalPlayer {
     }
 
     fun seekTo(ms: Long) {
+        moveOnWhenReady = false
         endFade()
         exo?.let { p ->
             // A seek into the tail of a song is the user's choice: that song then ends as usual.
@@ -1596,6 +1646,7 @@ object LocalPlayer {
     fun skipTo(index: Int, byItself: String? = null) {
         val p = exo ?: return
         if (index !in tracks.indices) return
+        moveOnWhenReady = false
         endFade()
         if (index != p.currentMediaItemIndex) cancelOnce("another song picked in the queue")
         val (order, at) = LocalQueueOrder.skip(tracks.toList(), p.currentMediaItemIndex, index, isQueued)
@@ -1654,22 +1705,48 @@ object LocalPlayer {
         publish()
     }
 
-    /** "Clear queue": the songs the user queued go; the list's own stay. */
-    fun clearQueued() {
-        val p = exo ?: return
-        for (i in tracks.indices.reversed()) if (i > p.currentMediaItemIndex && tracks[i] in queued) {
-            p.removeMediaItem(i); queued -= tracks.removeAt(i)
-        }
-        publish()
+    /** A song taken out of the queue and the one it came after (in the order before shuffle too), for [putBack]. */
+    class Taken internal constructor(internal val track: LocalTrack, internal val after: LocalTrack?, internal val listAfter: LocalTrack?, internal val wasQueued: Boolean)
+
+    private fun takeOut(p: ExoPlayer, i: Int): Taken {
+        val after = tracks.getOrNull(i - 1)
+        p.removeMediaItem(i)
+        val t = tracks.removeAt(i)
+        val wasQueued = queued.remove(t)
+        val at = unshuffled?.indexOfFirst { it === t } ?: -1
+        val listAfter = unshuffled?.getOrNull(at - 1)
+        unshuffled = unshuffled?.filterNot { it === t }
+        return Taken(t, after, listAfter, wasQueued)
     }
 
-    fun remove(index: Int) {
+    /** "Clear queue": the songs the user queued go; the list's own stay. What went, first to last. */
+    fun clearQueued(): List<Taken> {
+        val p = exo ?: return emptyList()
+        val out = ArrayList<Taken>()
+        for (i in tracks.indices.reversed()) if (i > p.currentMediaItemIndex && tracks[i] in queued) out += takeOut(p, i)
+        publish()
+        return out.asReversed()
+    }
+
+    fun remove(index: Int): Taken? {
+        val p = exo ?: return null
+        if (index !in tracks.indices || index == p.currentMediaItemIndex) return null
+        return takeOut(p, index).also { publish() }
+    }
+
+    /** "Undo" of [remove] and [clearQueued]: each song back where it was, while its list still plays. */
+    fun putBack(songs: List<Taken>) {
         val p = exo ?: return
-        if (index !in tracks.indices || index == p.currentMediaItemIndex) return
-        p.removeMediaItem(index)
-        val t = tracks.removeAt(index)
-        queued -= t
-        unshuffled = unshuffled?.filterNot { it === t }
+        for (s in songs) {
+            val after = tracks.indexOfFirst { it === s.after }
+            if (after < 0 || tracks.any { it === s.track }) continue
+            // Never before the song playing: it would not be heard.
+            val at = maxOf(after, p.currentMediaItemIndex) + 1
+            if (s.wasQueued) queued += s.track
+            p.addMediaItem(at, item(s.track))
+            tracks.add(at, s.track)
+            if (!s.wasQueued) unshuffled = unshuffled?.let { list -> list.toMutableList().apply { add(list.indexOfFirst { it === s.listAfter } + 1, s.track) } }
+        }
         publish()
     }
 
@@ -1745,11 +1822,19 @@ object LocalPlayer {
     private fun radioCame(p: ExoPlayer, id: String, songs: List<com.music.spotui.data.entity.SongsModel>) {
         if (!active.value || radioOf != id) return
         // Repeat all tapped meanwhile: the queue plays again from its first song instead.
-        if (repeat == LocalRepeat.ALL) { log("song radio not added: repeat all plays the queue again"); forgetRadio(); return }
+        if (repeat == LocalRepeat.ALL) {
+            log("song radio not added: repeat all plays the queue again")
+            val waited = moveOnWhenReady && p.playbackState == Player.STATE_ENDED
+            forgetRadio()
+            // The last song ended before it was tapped: the player does not start over by itself.
+            if (waited) { if (SoundGate.allows("repeat all after the queue's end")) { p.seekTo(0, 0L); p.play() } else queueOver(p) }
+            return
+        }
         val more = com.music.spotui.extensions.AudioRoute.continuation(songs, tracks.map(::spotifyId))
         if (more.isEmpty()) {
             radioEmpty = true
-            if (moveOnWhenReady) spotifyContinues()
+            // Next tapped with the last song still playing: it plays to its end.
+            if (moveOnWhenReady && !spotifyContinues() && p.playbackState == Player.STATE_ENDED) queueOver(p)
             return
         }
         val added = more.map(com.music.spotui.extensions.ExtensionAudio::localTrack).let { if (shuffled) it.shuffled() else it }
@@ -1771,14 +1856,20 @@ object LocalPlayer {
     private fun atEnd(p: ExoPlayer): Boolean {
         continueIfLast(p)
         if (radioOf == null || radioOf != spotifyId(current())) return false
-        if (radioEmpty) spotifyContinues() else moveOnWhenReady = true
+        if (radioEmpty) return spotifyContinues()
+        moveOnWhenReady = true
         return true
     }
 
-    private fun spotifyContinues() {
+    /**
+     * Spotify goes on after the last song, only while music is wanted: paused meanwhile (a tap, the
+     * headphones, the sleep timer), it started by itself seconds later. False: nothing goes on.
+     */
+    private fun spotifyContinues(): Boolean {
         moveOnWhenReady = false
-        val t = current() ?: return
-        SongPlayer.continueOnSpotify(t, spotifyId(t))
+        val t = current() ?: return false
+        if (!SoundGate.allows("Spotify goes on after the queue")) return false
+        return SongPlayer.continueOnSpotify(t, spotifyId(t))
     }
 
     private fun item(t: LocalTrack) = MediaItem.Builder().setUri(t.uri).setMediaId(t.id.toString())
@@ -1904,11 +1995,15 @@ object LocalPlayer {
     private fun skipHidden(p: ExoPlayer, reason: Int): Boolean {
         val t = current()
         val hidden = t != null && com.music.spotui.data.preferences.HiddenSongs.isHidden(spotifyIdOf(t))
-        val ours = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || (hiddenRun > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+        // A crossfade's own move onto the next song is a seek nobody made.
+        val ours = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || startingFade || (hiddenRun > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
         if (!hidden || !ours || hiddenRun >= tracks.size || !p.hasNextMediaItem()) { hiddenRun = 0; return false }
         hiddenRun++
         log("skipped ${t?.title}: hidden (not interested)")
-        next()
+        // During a fade [next] keeps the song coming in, which is the hidden one: the fade goes on
+        // into the song after it, a mix (made for the hidden song) ends.
+        if (startingFade) p.seekToNextMediaItem()
+        else { if (outgoing != null) endFade(); next() }
         return true
     }
 
@@ -1950,6 +2045,8 @@ object LocalPlayer {
         if (radioRetries >= RADIO_TRIES) {
             radioRetries = 0
             log("${t.title}: gave up reconnecting after repeated failures")
+            // Nothing plays any more: it was shown as loading for good.
+            queueOver(p)
             android.widget.Toast.makeText(Graph.app, Graph.app.getString(app.myspoti.engine.R.string.song_unavailable, t.title), android.widget.Toast.LENGTH_LONG).show()
             return
         }
@@ -1965,7 +2062,10 @@ object LocalPlayer {
 
     fun isPlaying() = if (CastPlayback.active) CastPlayback.isPlaying() else exo?.isPlaying == true
     /** Waiting for audio (a stream that does not keep up, a seek still loading). */
-    fun isBuffering() = if (CastPlayback.active) CastPlayback.isBuffering() else exo?.playbackState == Player.STATE_BUFFERING
+    fun isBuffering() = if (CastPlayback.active) CastPlayback.isBuffering() else exo?.playbackState.let {
+        // Ended with its song radio still asked: the next song is on its way, nothing is heard.
+        it == Player.STATE_BUFFERING || it == Player.STATE_ENDED && moveOnWhenReady && SoundGate.open
+    }
     /** For the diagnostic (`status`): whether it is to play, and its state (idle, buffering, ready, ended). */
     fun playWhenReady() = if (CastPlayback.active) CastPlayback.playWhenReady() else exo?.playWhenReady == true
     fun playbackState(): String = if (CastPlayback.active) CastPlayback.state() else exo?.let { stateName(it.playbackState) } ?: "none"

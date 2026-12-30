@@ -145,6 +145,8 @@ fun App() {
         else com.music.spotui.ui.navigation.PlayerOverlay(navController)
         // "Not interested" and its Undo, over the pages and the players.
         com.music.spotui.ui.components.HiddenSongUndo()
+        // At the bottom edge while the player is up: over its middle it hid the pause button.
+        com.music.spotui.ui.components.QueueUndo(Modifier.fillMaxSize(), bottom = if (com.music.spotui.ui.navigation.PlayerSheet.open.value) 4.dp else 140.dp)
         // A sponsor read skipped in a podcast (SponsorBlock), and its Undo.
         com.music.spotui.podcast.SponsorSkipUndo()
     }

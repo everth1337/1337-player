@@ -121,8 +121,9 @@ fun LocalFilesScreen(navController: NavController) {
             tracks?.isEmpty() == true -> EmptyState(
                 title = stringResource(R.string.local_files_empty_section_no_files_title),
                 subtitle = stringResource(R.string.local_files_none_subtitle),
-                button = null,
-            ) {}
+                // Every folder may just be switched off: without this there was no way back to them.
+                button = stringResource(R.string.local_folders_title),
+            ) { choosingFolders = true }
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 item {

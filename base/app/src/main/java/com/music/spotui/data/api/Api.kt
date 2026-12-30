@@ -623,7 +623,16 @@ class Api constructor(
     /** "Your Episodes": saved podcast episodes; failing when they could not be read, so the page does not say none is saved. */
     suspend fun getSavedEpisodes(): Result<List<SongsModel>> {
         if (!ready()) return Result.failure(IllegalStateException(notSignedIn()))
-        return runCatching { api.podcasts.savedEpisodes(limit = 100).items.map(::episodeSong).distinctBy { it.url } }
+        return runCatching {
+            val out = ArrayList<SongsModel>()
+            var offset: Int? = 0
+            while (offset != null && offset < 1_000) {
+                val page = api.podcasts.savedEpisodes(offset, 100)
+                out += page.items.map(::episodeSong)
+                offset = page.nextOffset
+            }
+            out.distinctBy { it.url }
+        }
             .onFailure { if (it is CancellationException) throw it }
     }
 
@@ -908,6 +917,15 @@ class Api constructor(
 
     private val LIKED_PAGE = 50
 
+    /** An unliked song leaves the copy on storage too: only the newest page is read again within a day, an older song came back. */
+    suspend fun forgetLiked(trackId: String) = withContext(Dispatchers.IO) {
+        val known = LikedCache.tracks ?: ScreenCache.liked.read() ?: return@withContext
+        val left = known.filterNot { it.spotifyTrackId == trackId }
+        // The copy in memory too: the next merge wrote the song back from it.
+        LikedCache.tracks = left
+        ScreenCache.liked.write(left)
+    }
+
     /** The newest Liked Songs (one page of 50), and whether they are all of them. */
     private suspend fun likedHead(): Pair<List<SongsModel>, Boolean> {
         val p = api.library.likedTracks(0, LIKED_PAGE)
@@ -1119,7 +1137,7 @@ class Api constructor(
     private suspend fun libraryLevel(folderUri: String?, filter: LibraryFilter = LibraryFilter.ALL): List<app.myspoti.api.LibraryItem> {
         val first = api.library.items(filter = filter, folderUri = folderUri, offset = 0, limit = 50)
         // 40 pages at most, as before (2,000 items); the rest four at a time instead of one by one.
-        return PagedFetch.inOrder(first.items, minOf(first.total, 40 * 50), 50,
+        return PagedFetch.inOrder(first.items, minOf(first.total, 40 * 50), 50, firstIsAll = first.nextOffset == null,
             fetch = { o -> api.library.items(filter = filter, folderUri = folderUri, offset = o, limit = 50).items })
     }
 

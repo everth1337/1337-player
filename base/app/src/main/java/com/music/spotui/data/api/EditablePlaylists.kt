@@ -85,7 +85,9 @@ object EditablePlaylists {
     suspend fun ids(): Set<String> {
         val now = System.currentTimeMillis()
         ids?.takeIf { now - idsAt < IDS_TTL_MS }?.let { return it }
-        return runCatching { load().mapTo(HashSet()) { it.id } }.getOrNull()?.also { ids = it; idsAt = now } ?: ids.orEmpty()
+        // Asked directly: [load] turns a failed read into an empty list, which was then kept as "none of yours".
+        return runCatching { MyspotiRuntime.api.playlists.editable().mapTo(HashSet()) { it.uri.substringAfterLast(':') } }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()?.also { ids = it; idsAt = now } ?: ids.orEmpty()
     }
 
     /** The user's own and collaborative playlists, in library order, folders flattened. */

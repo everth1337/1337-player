@@ -68,6 +68,21 @@ enum class LoginLoad {
             return host == "accounts.google.com" || host == "facebook.com" || host.endsWith(".facebook.com") || host == "appleid.apple.com"
         }
 
+        /**
+         * The way to Google's sign-in: Spotify's "Continue with Google" step, or Google's own page.
+         * Google refuses to sign anyone in from a page inside an app ("this browser or app may not be
+         * secure"), after the address was typed: the user is told before, with the way that works.
+         */
+        fun isGoogleSignIn(url: String?): Boolean {
+            val host = hostOf(url) ?: return false
+            if (host == "accounts.google.com") return true
+            if (host != "accounts.spotify.com") return false
+            val path = runCatching { java.net.URI(url!!.substringBefore('#').substringBefore('?')).path }.getOrNull().orEmpty()
+            return GOOGLE_STEP.matches(path)
+        }
+
+        private val GOOGLE_STEP = Regex("(/[A-Za-z-]+)?/login/google/?")
+
         private fun hostOf(url: String?): String? =
             runCatching { java.net.URI((url ?: return null).substringBefore('#').substringBefore('?')).host?.lowercase() }.getOrNull()
     }

@@ -175,7 +175,26 @@ object ListenHistory {
     /** The account [key] is removed from the phone: its history put aside goes with it. */
     fun forget(key: String) = synchronized(lock) { parked(key)?.delete(); Unit }
 
-    data class Ranked(val name: String, val subtitle: String, val cover: String, val count: Int, val minutes: Long)
+    /** [uri]: a top song's Spotify uri, blank when it was only heard from the phone's own files. */
+    data class Ranked(val name: String, val subtitle: String, val cover: String, val count: Int, val minutes: Long, val uri: String = "")
+
+    /** Today's minutes, and the days in a row with a listen up to now (a day not over yet does not break the run). */
+    data class Habit(val todayMinutes: Long, val streak: Int)
+
+    fun habit(listens: List<Listen> = all(), nowMs: Long = System.currentTimeMillis(), zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Habit {
+        val cal = java.util.Calendar.getInstance(zone)
+        fun day(ms: Long): Int { cal.timeInMillis = ms; return cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR) }
+        val today = day(nowMs)
+        var todayMs = 0L
+        val days = HashSet<Int>()
+        for (l in listens) { val d = day(l.atMs); days += d; if (d == today) todayMs += l.playedMs }
+        // Noon, a day back at a time: daylight-saving changes never skip or repeat one.
+        val back = java.util.Calendar.getInstance(zone).apply { timeInMillis = nowMs; set(java.util.Calendar.HOUR_OF_DAY, 12) }
+        if (today !in days) back.add(java.util.Calendar.DAY_OF_MONTH, -1)
+        var streak = 0
+        while (day(back.timeInMillis) in days) { streak++; back.add(java.util.Calendar.DAY_OF_MONTH, -1) }
+        return Habit(todayMs / 60_000, streak)
+    }
 
     data class Recap(
         val listens: Int,
@@ -236,7 +255,8 @@ object ListenHistory {
     internal fun recapOf(list: List<Listen>): Recap {
         fun rank(group: (Listen) -> String, subtitle: (Listen) -> String) = list.groupBy(group)
             .filterKeys { it.isNotBlank() }
-            .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
+            .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000,
+                l.firstOrNull { it.key.startsWith("spotify:track:") }?.key.orEmpty()) }
             .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
             .take(10)
         return Recap(

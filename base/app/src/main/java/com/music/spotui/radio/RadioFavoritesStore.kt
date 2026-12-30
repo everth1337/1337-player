@@ -134,9 +134,9 @@ object RadioFavoritesStore {
             val here = favorites.toMap()
             require(read(text)) { "another version" }
             favorites.putAll(here)
-            save()
+            // Written here, not later: a full storage is then said, and the restart after a restore cannot overtake it.
+            file?.let { writeTextSafely(it, write()) }
         }
-        awaitWrites()
     }
 
     private fun favoriteJson(fav: RadioFavorite) = fav.station.let { s ->

@@ -269,6 +269,7 @@ object PodcastDownloader {
 
     private suspend fun download(r: Request): OfflineTrack {
         val episodeId = r.trackId.removePrefix(EPISODE_PREFIX)
+        if (app.myspoti.host.android.MyspotiRuntime.host.asleep) app.myspoti.host.android.MyspotiRuntime.awaitPage(15_000, "an episode's download")
         // Resolved here and not at queue time: a signed publisher URL is only good for hours.
         val audio = app.myspoti.host.android.MyspotiRuntime.api.podcasts.audioUrl("spotify:episode:$episodeId")
         if (audio.passthrough.equals("NONE", ignoreCase = true)) {

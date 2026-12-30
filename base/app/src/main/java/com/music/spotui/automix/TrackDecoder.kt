@@ -298,7 +298,10 @@ object TrackDecoder {
                     var next: ByteArray? = null
                     while (next == null) {
                         if (cancelled()) throw IOException("cancelled")
+                        // The end mark finds no room when all of the read-ahead is full: a reader gone
+                        // with nothing left is the end too, else this waited for it for good.
                         next = chunks.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+                            ?: if (!thread.isAlive && chunks.isEmpty()) END else null
                     }
                     if (next.isEmpty()) {
                         chunk = END; at = 0

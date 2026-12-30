@@ -264,6 +264,9 @@ fun ImmersivePlayer(
 
     var panel by rememberSaveable { mutableIntStateOf(Panel.NONE) }
     var showMenu by remember { mutableStateOf(false) }
+    // The song the menu was opened on: with the live one, the next song took the open menu over,
+    // and "hide" or "add to a playlist" went to a song nobody had chosen.
+    var menuSong by remember { mutableStateOf<com.music.spotui.data.entity.SongsModel?>(null) }
     var showDevices by remember { mutableStateOf(false) }
     var showQuality by remember { mutableStateOf(false) }
     var showNerd by remember { mutableStateOf(false) }
@@ -352,7 +355,7 @@ fun ImmersivePlayer(
                 onToggleLyrics = { panel = if (lyricsOpen) Panel.NONE else Panel.LYRICS },
                 onToggleQueue = { panel = if (queueOpen) Panel.NONE else Panel.QUEUE },
                 onOpenDevices = { showDevices = true },
-                onMore = if (navController != null && state.song != null) ({ showMenu = true }) else null,
+                onMore = if (navController != null && state.song != null) ({ menuSong = state.song; showMenu = true }) else null,
                 onSource = { showQuality = true },
                 onSourceLong = { showNerd = true },
                 sidePane = sidePane,
@@ -481,7 +484,7 @@ fun ImmersivePlayer(
                     ) {
                         PlayerCredits(
                             state = state, actions = actions, tint = tint, scrolls = scrolls, collapse = { p() },
-                            onMore = if (navController != null && state.song != null) ({ showMenu = true }) else null,
+                            onMore = if (navController != null && state.song != null) ({ menuSong = state.song; showMenu = true }) else null,
                             onSource = { showQuality = true },
                             onSourceLong = { showNerd = true },
                         )
@@ -514,7 +517,7 @@ fun ImmersivePlayer(
     if (showDevices) DevicesSheet { showDevices = false }
     if (showQuality) com.music.spotui.ui.components.QualitySheet { showQuality = false }
     if (showNerd) com.music.spotui.ui.components.StatsForNerdsSheet { showNerd = false }
-    val song = state.song
+    val song = menuSong
     if (showMenu && song != null && navController != null) {
         ImmersiveSongOptionsSheet(
             song = song,

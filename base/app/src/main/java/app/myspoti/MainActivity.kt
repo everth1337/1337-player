@@ -156,6 +156,9 @@ class MainActivity : AppCompatActivity() {
                                 // On Spotify's page itself: a way to a diagnostic report (the settings are out of reach).
                                 else -> com.music.spotui.ui.components.LoginHelpButton()
                             }
+                            val google by MyspotiRuntime.host.googleAsked.collectAsState()
+                            if (google) com.music.spotui.ui.components.GoogleSignInDialog(
+                                onEmail = MyspotiRuntime.host::googleAnswered, onClose = MyspotiRuntime.host::googleAnswered)
                         }
                         // Existing users, once, right after the update: the new look, live.
                         if (signedIn && !setupNeeded && !showLook && !showingLogin && !inPip && !lookOffered) {
@@ -242,7 +245,10 @@ class MainActivity : AppCompatActivity() {
         }
         // Only on a fresh start: on recreation (theme, locale, process restore)
         // the same intent would play its link again. New links arrive in onNewIntent.
-        if (savedInstanceState == null) handle(intent)
+        // Nor when the app is opened from the recent apps: Android gives the task's first intent
+        // again there, and a link opened days ago started its song by itself.
+        val fromRecents = intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) handle(intent)
     }
 
     /**
@@ -386,6 +392,7 @@ class MainActivity : AppCompatActivity() {
     /** Spotify's login page, full screen, until the Web Player comes back signed in. */
     private fun showLogin() {
         showingLogin = true
+        MyspotiRuntime.host.googleAnswered()
         MyspotiRuntime.host.attach(root, visible = true)
         MyspotiRuntime.host.openLogin()
     }
@@ -632,22 +639,7 @@ class MainActivity : AppCompatActivity() {
                 // A collaborative-playlist invitation (…?pt=) or a spotify.link short link: kept / resolved there.
                 if (com.music.spotui.data.api.InviteLinks.handle(link)) return
                 val uri = spotifyUri(link) ?: return
-                // A shared list (or artist, podcast) opens on its page, as in the official app
-                // (reported: a shared playlist started playing and was never shown). A song or an
-                // episode still plays.
-                if (uri.split(':').getOrNull(1) in setOf("playlist", "album", "artist", "show")) {
-                    com.music.spotui.data.api.InviteLinks.page.value = uri
-                    return
-                }
-                // A song, with an audio-source extension on: asked there first, like any play.
-                if (uri.startsWith("spotify:track:") && com.music.spotui.extensions.Extensions.hasAudioSource()) {
-                    com.music.spotui.di.SongPlayer.playSong(uri)
-                    return
-                }
-                lifecycleScope.launch {
-                    MyspotiRuntime.api.ready.first { it }
-                    runCatching { MyspotiRuntime.api.player.play(uri) }
-                }
+                com.music.spotui.data.api.InviteLinks.open(uri)
             }
             android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> {
                 val query = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()

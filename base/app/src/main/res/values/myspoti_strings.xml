@@ -797,6 +797,11 @@
     <string name="settings_release_notify_detail">A notification when an artist you follow releases something, checked every few hours while 1337 Player runs</string>
     <string name="quality_streaming_very_high">Very high</string>
     <string name="quality_streaming_very_high_detail">256 kbit/s, Premium accounts only</string>
+    <string name="welcome_google">My account is with Google</string>
+    <string name="login_google_title">Signing in with a Google account</string>
+    <string name="login_google_detail">Google does not allow its sign-in inside apps. You can get into the same Spotify account with your Gmail address.\n\n1. If you have no Spotify password yet, tap “Create a password”. Spotify opens in the browser and e-mails you a link.\n2. Come back here, tap “Sign in by e-mail” and enter your Gmail address.\n\nYour playlists and likes stay as they are.</string>
+    <string name="login_google_email">Sign in by e-mail</string>
+    <string name="login_google_password">Create a password</string>
     <string name="login_help_button">Help</string>
     <string name="login_help_title">Trouble signing in?</string>
     <string name="login_help_detail">The diagnostic report shows at which step the sign-in gets stuck. It contains neither your password nor your e-mail.</string>
@@ -808,4 +813,10 @@
     <string name="settings_sources_none">No extension plays or downloads music yet: Spotify plays everything. Add one in Extensions.</string>
     <string name="ext_settings_header">Extension settings</string>
     <string name="queue_autoplay_heading">Autoplay</string>
+    <string name="queue_removed">Removed from the queue: %1$s</string>
+    <string name="queue_cleared">Queue cleared</string>
+    <string name="sleep_timer_left">Music stops in: %1$s</string>
+    <string name="change_not_saved">The change wasn\'t saved. Check your connection and try again.</string>
+    <string name="recap_today">Today: %1$d min</string>
+    <string name="recap_streak">%1$s in a row</string>
 </resources>

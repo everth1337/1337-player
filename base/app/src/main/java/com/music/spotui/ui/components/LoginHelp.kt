@@ -90,6 +90,38 @@ fun LoginHelpDialog(onClose: () -> Unit) {
     )
 }
 
+/** Where Spotify lets an account made with Google get a password of its own (its support page's own advice). */
+private const val SPOTIFY_PASSWORD_URL = "https://accounts.spotify.com/password-reset"
+
+/**
+ * An account made with "Continue with Google": Google refuses its sign-in inside any app's page, so
+ * the same Spotify account is reached with its Gmail address. [onEmail] goes to Spotify's page; the
+ * password is made in the browser, on Spotify's own form. The app sees neither.
+ */
+@Composable
+fun GoogleSignInDialog(onEmail: () -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = Color(0xFF242424),
+        title = { Text(stringResource(R.string.login_google_title), color = AppText) },
+        text = { Text(stringResource(R.string.login_google_detail), color = AppText.copy(alpha = 0.7f)) },
+        confirmButton = {
+            TextButton(onClick = onEmail) { Text(stringResource(R.string.login_google_email), color = AppAccent) }
+        },
+        dismissButton = {
+            // Stays open: back from the browser, the next step is the button beside this one.
+            TextButton(onClick = {
+                val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SPOTIFY_PASSWORD_URL))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                // No browser (some TVs): the address, to open on another device.
+                if (runCatching { ctx.startActivity(open) }.isFailure)
+                    android.widget.Toast.makeText(ctx, SPOTIFY_PASSWORD_URL, android.widget.Toast.LENGTH_LONG).show()
+            }) { Text(stringResource(R.string.login_google_password), color = AppText) }
+        },
+    )
+}
+
 /** Under a wait that lasts (the loading screen after the sign-in), the same way to a report. */
 @Composable
 fun LoginReportLink(modifier: Modifier = Modifier) {

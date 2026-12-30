@@ -143,7 +143,7 @@ internal fun PlayerScrubber(
             mixColor = com.music.spotui.ui.immersive.Immersive.Accent,
         )
         ScrubTimes(frame, scrub, state)
-        com.music.spotui.ui.components.PlaybackSpeedNote(LocalPlayerTint.current.copy(alpha = 0.8f), com.music.spotui.ui.immersive.Immersive.Accent,
+        com.music.spotui.ui.components.PlaybackNotes(LocalPlayerTint.current.copy(alpha = 0.8f), com.music.spotui.ui.immersive.Immersive.Accent,
             Modifier.align(Alignment.CenterHorizontally).offset(y = (-4).dp))
     }
 }
@@ -259,9 +259,7 @@ internal fun TransportRow(
         com.music.spotui.ui.components.LoadedFade(isLoading) { loading ->
         if (loading) {
             // Same footprint as the play/pause target: a smaller box would shunt everything below it.
-            Box(Modifier.size(playTouch), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(38.dp))
-            }
+            LoadingGlyph(playTouch, onPlayPause)
         } else {
             TransportGlyph(
                 icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -280,6 +278,24 @@ internal fun TransportRow(
             heightScale = PLAYER_SKIP_HEIGHT_SCALE,
             onClick = onNext,
         )
+    }
+}
+
+/** The spinner in the play button's place. A tap still pauses: a song loading for long could not be held. */
+@Composable
+internal fun LoadingGlyph(touchSize: Dp, onPause: () -> Unit) {
+    val label = stringResource(R.string.immersive_player_pause)
+    Box(
+        Modifier
+            .size(touchSize)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                Haptics.click()
+                onPause()
+            }
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(38.dp))
     }
 }
 

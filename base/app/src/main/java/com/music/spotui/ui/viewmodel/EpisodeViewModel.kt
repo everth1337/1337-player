@@ -32,9 +32,18 @@ class EpisodeViewModel constructor(
 
     private var key: String? = null
 
+    /** After a failure: the page was a dead end, also once the network was back. */
+    fun retry() {
+        val id = key ?: return
+        key = null
+        load(id)
+    }
+
     fun load(episodeId: String) {
         if (key == episodeId) return
         key = episodeId
+        loading.value = true
+        failed.value = false
         viewModelScope.launch(Dispatchers.IO) {
             val loaded = runCatching { repository.provideEpisode(episodeId) }.getOrNull()
             kotlinx.coroutines.withContext(Dispatchers.Main) {

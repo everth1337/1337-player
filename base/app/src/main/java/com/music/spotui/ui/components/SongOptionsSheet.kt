@@ -288,9 +288,7 @@ fun SongOptionsSheet(
             }
             MenuRow(Icons.Outlined.Block, stringResource(if (excluded == true) R.string.include_taste else R.string.exclude_taste), enabled = hasId && excluded != null) {
                 val exclude = excluded != true
-                app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                    runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setExcludedFromTaste(trackUri, exclude) }
-                }
+                changeOnSpotify(context) { it.extras.setExcludedFromTaste(trackUri, exclude) }
                 com.music.spotui.di.Haptics.confirm()
                 onDismiss()
             }
@@ -306,10 +304,8 @@ fun SongOptionsSheet(
             MenuRow(Icons.Outlined.Block, stringResource(if (artistBan?.second == true) R.string.artist_unban else R.string.artist_ban),
                 enabled = artistBan != null) {
                 val (artist, banned) = artistBan ?: return@MenuRow
-                app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                    runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(artist, !banned) }
-                }
-                toast(context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim()))
+                val done = context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim())
+                changeOnSpotify(context, done) { it.extras.setArtistBanned(artist, !banned) }
                 com.music.spotui.di.Haptics.confirm()
                 onDismiss()
             }
@@ -321,9 +317,7 @@ fun SongOptionsSheet(
                 }
                 MenuRow(Icons.Outlined.Bookmark, stringResource(if (saved == true) R.string.episode_unsave else R.string.episode_save), enabled = saved != null) {
                     val save = saved != true
-                    app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                        runCatching { app.myspoti.host.android.MyspotiRuntime.api.podcasts.setEpisodeSaved(episodeUri, save) }
-                    }
+                    changeOnSpotify(context) { it.podcasts.setEpisodeSaved(episodeUri, save) }
                     com.music.spotui.di.Haptics.confirm()
                     onDismiss()
                 }

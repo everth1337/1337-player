@@ -37,6 +37,8 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -429,15 +431,12 @@ private fun shownRows(queue: SongPlayer.EngineQueue, pending: QueueDragMath.Pend
 @Composable
 private fun QueueEntry(row: QRow, removed: SnapshotStateList<String>, dragging: Boolean, dimmed: Boolean, handle: Modifier) {
     val item = row.item
-    val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        if (value == SwipeToDismissBoxValue.EndToStart) {
-            removed += row.key
-            SongPlayer.removeFromQueue(item)
-            true
-        } else {
-            false
-        }
-    })
+    val dismiss = com.music.spotui.ui.components.rememberQueueSwipe(toEnd = false) {
+        removed += row.key
+        SongPlayer.removeFromQueue(item)
+    }
+    val recommended = com.music.spotui.ui.screens.SmartShuffle.isRecommendation(item.song.spotifyTrackId)
+    val context = androidx.compose.ui.platform.LocalContext.current
     // Carried: a light veil, and the other rows faded, so the titles it passes over do not read
     // through it (seen in a recording, 04/11 19:10). An opaque dark card instead looked like a box
     // dragged along, and lingered after the drop (reported): both go in 160 ms.
@@ -476,8 +475,17 @@ private fun QueueEntry(row: QRow, removed: SnapshotStateList<String>, dragging: 
             cover = item.song.coverUri,
             isCurrent = false,
             explicit = item.song.explicit,
+            recommended = recommended,
             onClick = { SongPlayer.skipTo(item) },
             handle = {
+                // Mixed in by smart shuffle, as the Classic queue marks it: the + keeps it in the playlist.
+                if (recommended) Icon(
+                    Icons.Rounded.AddCircleOutline,
+                    contentDescription = stringResource(R.string.smart_shuffle_add),
+                    tint = Immersive.Text,
+                    modifier = Modifier.size(40.dp).clip(CircleShape)
+                        .clickable { com.music.spotui.ui.screens.SmartShuffle.keep(context, item.song) }.padding(8.dp),
+                )
                 Icon(
                     Icons.Rounded.DragHandle,
                     contentDescription = stringResource(R.string.immersive_queue_reorder),
@@ -555,6 +563,7 @@ private fun QueueRow(
     explicit: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    recommended: Boolean = false,
     handle: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -589,6 +598,11 @@ private fun QueueRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (recommended) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = stringResource(R.string.smart_shuffle_recommended),
+                        tint = Immersive.Accent, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                }
                 if (explicit) {
                     ExplicitBadge()
                     Spacer(Modifier.width(6.dp))

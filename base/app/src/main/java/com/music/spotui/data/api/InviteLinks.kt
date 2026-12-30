@@ -72,15 +72,26 @@ object InviteLinks {
             val invite = parse(target)
             if (invite != null) { pending.value = invite; return@launch }
             BLEND.find(target)?.let { blend.value = BlendLink(it.groupValues[1]); return@launch }
-            // Not an invitation: the item the short link leads to is played, as a direct link is.
+            // Not an invitation: the item the short link leads to, as a direct link is.
             val m = Regex("""spotify\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode)/([A-Za-z0-9]{22})""").find(target) ?: return@launch
-            runCatching {
-                MyspotiRuntime.needPage("an invite link")
-                MyspotiRuntime.api.ready.first { it }
-                MyspotiRuntime.api.player.play("spotify:${m.groupValues[1]}:${m.groupValues[2]}")
-            }
+            withContext(Dispatchers.Main) { open("spotify:${m.groupValues[1]}:${m.groupValues[2]}") }
         }
         return true
+    }
+
+    /**
+     * The item of a link, on the main thread. A shared list (or artist, podcast) opens on its page, as
+     * in the official app (reported: a shared playlist started playing and was never shown). A song or
+     * an episode plays as any pick does: dropped when the page does not come within half a minute or
+     * something else was played or paused since. It waited for good before, and started much later.
+     */
+    fun open(uri: String) {
+        val id = uri.substringAfterLast(':')
+        when (uri.split(':').getOrNull(1)) {
+            "playlist", "album", "artist", "show" -> page.value = uri
+            "episode" -> com.music.spotui.di.SongPlayer.playSong("episode:$id", alone = true)
+            "track" -> com.music.spotui.di.SongPlayer.playSong(uri, alone = true)
+        }
     }
 
     /** Where a short link leads: its final URL, or the playlist link inside the page it answers with. */

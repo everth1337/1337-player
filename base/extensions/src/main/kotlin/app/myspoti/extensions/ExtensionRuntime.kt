@@ -219,7 +219,7 @@ class ExtensionRuntime(
         // The time limit counts from when the call runs: one waiting behind a slow call (a song
         // looked up for 15 s) has used none of its own time.
         val began = java.util.concurrent.atomic.AtomicLong(0)
-        val task = thread.submit<T> {
+        val task = try { thread.submit<T> {
             began.set(System.nanoTime())
             activePause = pause
             deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
@@ -241,11 +241,15 @@ class ExtensionRuntime(
                 deadline = Long.MAX_VALUE
                 activePause = null
             }
+        } } catch (e: java.util.concurrent.RejectedExecutionException) {
+            throw ExtensionException("stopped")
         }
         val queued = System.nanoTime()
         return try {
             // Still waiting for its turn after its own time plus the longest call: it is dropped.
             while (began.get() == 0L) {
+                // Turned off or updated: a call still in line is never run, nobody waits for it.
+                if (closed && began.get() == 0L) { task.cancel(false); throw ExtensionException("stopped") }
                 val waited = System.nanoTime() - queued
                 // An event not run within its own time is dropped without a failure.
                 if (quietWhileQueued && waited > TimeUnit.MILLISECONDS.toNanos(timeoutMs)) {

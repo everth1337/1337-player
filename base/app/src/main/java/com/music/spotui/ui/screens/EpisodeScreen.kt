@@ -241,10 +241,14 @@ fun EpisodeScreen(navController: NavController, episodeId: String, fallbackName:
             if (vm.loading.value) item { Loader() }
             if (vm.failed.value) item {
                 Text(
-                    stringResource(R.string.episode_not_found),
+                    stringResource(R.string.page_load_failed),
                     color = AppText.copy(alpha = 0.7f),
                     fontSize = 14.sp,
                     modifier = Modifier.padding(16.dp),
+                )
+                Text(
+                    stringResource(R.string.retry_button), color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { vm.retry() }.padding(16.dp, 8.dp),
                 )
             }
             episode?.let { ep ->

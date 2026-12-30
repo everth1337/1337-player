@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.CrossFade
 import com.bumptech.glide.integration.compose.GlideImage
@@ -87,7 +88,8 @@ fun SavedInSheet(
     val liked = com.music.spotui.di.rememberTrackSaved(song.spotifyTrackId)
     var playlists by remember { mutableStateOf<List<com.music.spotui.data.api.EditablePlaylist>?>(null) }
     // playlistId → does it contain this track (filled lazily per row).
-    val membership = remember { mutableStateMapOf<String, Boolean>() }
+    val membership = remember(song.spotifyTrackId) { mutableStateMapOf<String, Boolean>() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     // Folders opened so far (uri to name); the last one is shown.
@@ -226,9 +228,8 @@ fun SavedInSheet(
                         // Resolve membership lazily (cached per session in SpotifySync).
                         LaunchedEffect(pl.id, song.spotifyTrackId) {
                             if (membership[pl.id] == null && song.spotifyTrackId.isNotBlank()) {
-                                membership[pl.id] = withContext(Dispatchers.IO) {
-                                    SpotifySync.playlistTrackIds(context, pl.id).contains(song.spotifyTrackId)
-                                }
+                                // Not read (no connection): unknown, not "not in it".
+                                withContext(Dispatchers.IO) { SpotifySync.playlistTrackIds(context, pl.id) }?.let { membership[pl.id] = song.spotifyTrackId in it }
                             }
                         }
                         val saved = membership[pl.id] == true
@@ -251,6 +252,22 @@ fun SavedInSheet(
                             },
                         ) {
                             if (song.spotifyTrackId.isBlank()) return@SavedInRow
+                            if (membership[pl.id] == null) {
+                                // Not known yet: read first, or the tap added a song already there a second time.
+                                scope.launch launch@{
+                                    val ids = withContext(Dispatchers.IO) { SpotifySync.playlistTrackIds(context, pl.id) }
+                                    if (ids == null) { android.widget.Toast.makeText(context, R.string.playlist_change_refused, android.widget.Toast.LENGTH_SHORT).show(); return@launch }
+                                    membership[pl.id] = true
+                                    if (song.spotifyTrackId in ids) return@launch
+                                    SpotifySync.addTrackToPlaylist(context, pl.id, song.spotifyTrackId) { ok ->
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            if (!ok) membership[pl.id] = false
+                                            android.widget.Toast.makeText(context, if (ok) context.getString(R.string.local_added_to, pl.name) else context.getString(R.string.playlist_change_refused), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                                return@SavedInRow
+                            }
                             membership[pl.id] = !saved
                             // Refused by Spotify: back to the real state, and say so.
                             // Done or refused: say it, so nobody has to open the playlist to check.

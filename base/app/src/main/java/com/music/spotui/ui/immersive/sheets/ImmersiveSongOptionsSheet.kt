@@ -273,9 +273,7 @@ fun ImmersiveSongOptionsSheet(
         }
         ImmersiveSheetRow(Icons.Rounded.Block, stringResource(if (excluded == true) R.string.include_taste else R.string.exclude_taste), enabled = hasId && excluded != null) {
             val exclude = excluded != true
-            app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setExcludedFromTaste(trackUri, exclude) }
-            }
+            com.music.spotui.ui.components.changeOnSpotify(context) { it.extras.setExcludedFromTaste(trackUri, exclude) }
             Haptics.confirm()
             onDismiss()
         }
@@ -289,10 +287,8 @@ fun ImmersiveSongOptionsSheet(
         }
         ImmersiveSheetRow(Icons.Rounded.Block, stringResource(if (artistBan?.second == true) R.string.artist_unban else R.string.artist_ban), enabled = artistBan != null) {
             val (artist, banned) = artistBan ?: return@ImmersiveSheetRow
-            app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                runCatching { app.myspoti.host.android.MyspotiRuntime.api.extras.setArtistBanned(artist, !banned) }
-            }
-            toast(context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim()))
+            val done = context.getString(if (banned) R.string.artist_unbanned else R.string.artist_banned, song.singer.substringBefore(",").trim())
+            com.music.spotui.ui.components.changeOnSpotify(context, done) { it.extras.setArtistBanned(artist, !banned) }
             Haptics.confirm()
             onDismiss()
         }
@@ -303,9 +299,7 @@ fun ImmersiveSongOptionsSheet(
             }
             ImmersiveSheetRow(Icons.Rounded.Bookmark, stringResource(if (saved == true) R.string.episode_unsave else R.string.episode_save), enabled = saved != null) {
                 val save = saved != true
-                app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                    runCatching { app.myspoti.host.android.MyspotiRuntime.api.podcasts.setEpisodeSaved(episodeUri, save) }
-                }
+                com.music.spotui.ui.components.changeOnSpotify(context) { it.podcasts.setEpisodeSaved(episodeUri, save) }
                 Haptics.confirm()
                 onDismiss()
             }
@@ -341,6 +335,7 @@ fun ImmersiveSongOptionsSheet(
             ImmersiveSheetRow(
                 Icons.Rounded.Bedtime,
                 stringResource(R.string.context_menu_sleep_timer),
+                value = com.music.spotui.ui.components.sleepTimerLeft(),
                 tint = if (SongPlayer.sleepEndsAt.value != null) LocalImmersiveSheetTint.current.accent else null,
             ) { showSleep = true }
             // The player's source line and capsule are turned off: their sheets are here instead.

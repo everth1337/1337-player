@@ -404,12 +404,13 @@ private fun playUri(item: RecentItem): String =
 private fun openContext(context: RecentItem, navController: NavController) {
     val id = context.uri.substringAfterLast(':')
     when {
-        context.uri == LIKED_URI || context.kind == MediaKind.COLLECTION -> navController.navigate(Routes.Liked.route)
+        // First: it is a collection too, and opened Liked Songs.
         context.uri == YOUR_EPISODES_URI -> navController.navigate(Routes.Episodes.route)
+        context.uri == LIKED_URI || context.kind == MediaKind.COLLECTION -> navController.navigate(Routes.Liked.route)
         context.kind == MediaKind.PLAYLIST -> navController.navigate(playlistRoute(id, context.title))
         context.kind == MediaKind.ALBUM -> navController.navigate(albumRoute(context.title, context.subtitle.orEmpty(), id))
         context.kind == MediaKind.ARTIST -> navController.navigate(artistRoute(context.title, id))
-        context.kind == MediaKind.SHOW -> navController.navigate(showRoute(id, context.title))
+        context.kind == MediaKind.SHOW || context.kind == MediaKind.AUDIOBOOK -> navController.navigate(showRoute(id, context.title))
         context.kind == MediaKind.TRACK || context.kind == MediaKind.EPISODE ->
             SongPlayer.playSong(playUri(context), contextUri = null)
         else -> Unit

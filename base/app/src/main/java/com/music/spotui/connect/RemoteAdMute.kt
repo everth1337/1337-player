@@ -145,6 +145,8 @@ object RemoteAdMute {
         muted = m
         remember(m)
         val sent = runCatching { api.player.setVolume(0.0) }
+        // Cut short by the next change: the device may be at 0 already, its level stays owed.
+        sent.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
         if (sent.isFailure) {
             muted = null
             forget()

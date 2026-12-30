@@ -137,7 +137,8 @@ object CastServer {
             val c = try { s.accept() } catch (e: IOException) { break }
             if (busy.get() >= MAX_BUSY) { runCatching { c.close() }; continue }
             busy.incrementAndGet()
-            pool.execute { try { serve(c) } finally { busy.decrementAndGet() } }
+            // A client gone in the middle of an answer is no error of the app (it ended it).
+            pool.execute { try { serve(c) } catch (_: IOException) { } finally { busy.decrementAndGet() } }
         }
     }
 

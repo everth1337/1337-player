@@ -405,9 +405,12 @@ fun ImmersivePodcastPlayer(navController: NavController) {
             url = "episode:$episodeId",
             durationMs = state.durationMs.toInt(),
         )
+        val finished by androidx.compose.runtime.produceState(false, uri) {
+            value = withContext(Dispatchers.IO) { runCatching { uri in Graph.api.finishedEpisodes() }.getOrDefault(false) }
+        }
         EpisodeOptionsSheet(
             song = song,
-            finished = false,
+            finished = finished,
             onPlay = { SongPlayer.play() },
             onMarkFinished = { played ->
                 scope.launch {
@@ -438,9 +441,7 @@ private fun PodcastTransportRow(
         SkipButton(back = true, onClick = onBack)
         if (isLoading) {
             // Same footprint as the play/pause target: a smaller box would shunt everything below it.
-            Box(Modifier.size(playTouch), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(38.dp))
-            }
+            LoadingGlyph(playTouch, onPlayPause)
         } else {
             TransportButton(
                 icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,

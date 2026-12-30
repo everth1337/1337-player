@@ -305,6 +305,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.phoneStats(
         Column(Modifier.padding(horizontal = Immersive.Gutter, vertical = 16.dp)) {
             Text(stringResource(R.string.recap_minutes, recap.minutes), style = Immersive.LargeTitle)
             Text(stringResource(R.string.recap_listens, recap.listens), style = Immersive.Subhead)
+            com.music.spotui.ui.screens.habitText()?.let {
+                Text(it, style = Immersive.Subhead.copy(color = Immersive.Accent), modifier = Modifier.padding(top = 4.dp))
+            }
             val src = recap.bySource
             Text(
                 stringResource(R.string.recap_sources, src[ListenHistory.Source.SPOTIFY] ?: 0, src[ListenHistory.Source.DOWNLOAD] ?: 0, src[ListenHistory.Source.LOCAL] ?: 0),
@@ -321,7 +324,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.phoneStats(
             ImmersiveListRow(
                 title = "${i + 1}  ${r.name}",
                 subtitle = listOf(r.subtitle, stringResource(R.string.recap_plays, r.count)).filter { it.isNotBlank() }.joinToString(" • "),
-                imageUrl = r.cover, round = false, onClick = {},
+                imageUrl = r.cover, round = false, onClick = { com.music.spotui.ui.screens.openRanked(navController, r, title) },
             )
         }
     }

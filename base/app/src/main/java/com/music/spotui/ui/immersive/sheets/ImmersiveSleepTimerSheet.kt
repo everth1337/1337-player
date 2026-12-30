@@ -17,14 +17,15 @@ import com.music.spotui.di.SongPlayer
 fun ImmersiveSleepTimerSheet(onDismiss: () -> Unit) {
     val active = SongPlayer.sleepEndsAt.value != null
     ImmersiveSheet(onDismiss = onDismiss) {
-        ImmersiveSheetTitle(stringResource(R.string.context_menu_sleep_timer))
+        val left = com.music.spotui.ui.components.sleepTimerLeft()
+        ImmersiveSheetTitle(stringResource(R.string.context_menu_sleep_timer), subtitle = left?.let { stringResource(R.string.sleep_timer_left, it) })
         val options = buildList {
             for (m in listOf(5, 10, 15, 30, 45)) add(stringResource(R.string.sleep_minutes, m) to m)
             add(stringResource(R.string.mute_chat_duration_one_hour) to 60)
             add(stringResource(R.string.context_menu_sleep_timer_end_of_track) to 0)
         }
         options.forEach { (label, minutes) ->
-            ImmersiveSheetOption(label = label, selected = false) { SongPlayer.setSleepTimer(minutes); onDismiss() }
+            ImmersiveSheetOption(label = label, selected = minutes == 0 && SongPlayer.sleepEndsAt.value == -1L) { SongPlayer.setSleepTimer(minutes); onDismiss() }
         }
         if (active) {
             ImmersiveSheetOption(

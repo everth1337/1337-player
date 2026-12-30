@@ -115,6 +115,8 @@ interface PlaybackControls {
     fun skipBy(deltaMs: Long) {}
     /** A row of the car's queue was tapped: [id] is its [QueueEntry.id] (see [PlaybackService.updateQueue]). */
     fun skipToQueueItem(id: Long) {}
+    /** The app was swiped away: nothing paused for a while (a call) comes back by itself. */
+    fun closedByUser() {}
 }
 
 /** Android Auto / media browser content. */
@@ -216,6 +218,8 @@ class PlaybackService : MediaBrowserServiceCompat() {
             }, CLOSE_STOP_MS)
             return
         }
+        // Closed during a call: the music held for it does not come back with nothing on screen.
+        if (!keepsPlayingOnClose(this)) controls?.closedByUser()
         if (current?.makesSound != true) stopSelf()
     }
 

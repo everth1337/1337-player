@@ -87,10 +87,8 @@ fun ImmersiveArtistReleasesScreen(navController: NavController, artistName: Stri
         ) {
             immersiveLargeTitle(title = releasesTitle, subtitle = data?.name?.ifBlank { artistName } ?: artistName)
             item(key = "chips") {
-                Row(
-                    modifier = Modifier.padding(horizontal = Immersive.Gutter).padding(top = 4.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                // Scrolls: the third chip was crushed on a narrow screen.
+                ImmersiveChipRow {
                     ReleaseFilterChip(stringResource(R.string.artist_releases_albums), filter == "albums") {
                         filter = if (filter == "albums") "" else "albums"
                     }

@@ -39,6 +39,34 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
+ * The swipe of a queue row ([onRemove] once per swipe). The same song may take the row's key over
+ * (the song queued twice, or put back with Undo): a row still shown after its swipe slides back,
+ * where it stayed empty.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun rememberQueueSwipe(toEnd: Boolean = true, onRemove: () -> Unit): androidx.compose.material3.SwipeToDismissBoxState {
+    val settled = androidx.compose.material3.SwipeToDismissBoxValue.Settled
+    val remove by androidx.compose.runtime.rememberUpdatedState(onRemove)
+    // The change is asked about more than once in a swipe: a second removal took the song's next copy too.
+    val gone = remember { booleanArrayOf(false) }
+    val state = androidx.compose.material3.rememberSwipeToDismissBoxState(confirmValueChange = { value ->
+        when {
+            value == settled -> true
+            !toEnd && value == androidx.compose.material3.SwipeToDismissBoxValue.StartToEnd -> false
+            else -> { if (!gone[0]) { gone[0] = true; remove() }; true }
+        }
+    })
+    androidx.compose.runtime.LaunchedEffect(state.currentValue) {
+        if (state.currentValue == settled) return@LaunchedEffect
+        kotlinx.coroutines.delay(400)
+        state.snapTo(settled)
+        gone[0] = false
+    }
+    return state
+}
+
+/**
  * Swipe a row from right to left to remove it: the row follows the finger over a red
  * strip with a bin, ticks past the threshold, and slides out before [onRemove].
  */
@@ -76,6 +104,9 @@ fun SwipeToRemove(key: Any, onRemove: () -> Unit, content: @Composable () -> Uni
                             if (armed) scope.launch {
                                 offset.animateTo(-width.coerceAtLeast(threshold), slideOut)
                                 onRemove()
+                                // Kept after all (the removal was refused): the row is not left empty.
+                                kotlinx.coroutines.delay(600)
+                                offset.animateTo(0f, springBack)
                             } else scope.launch { offset.animateTo(0f, springBack) }
                             armed = false
                         },

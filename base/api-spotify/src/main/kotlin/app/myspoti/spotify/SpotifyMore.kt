@@ -221,7 +221,12 @@ class SpotifyPodcasts(private val gql: Gql, private val bridge: Bridge, private 
     /** "Your Episodes" is the `listenlater` collection set; details are loaded in parallel. */
     override suspend fun savedEpisodes(offset: Int, limit: Int): Page<Episode> {
         // The page's own get() throws on an empty set: that means no saved episodes.
-        val raw = runCatching { bridge.service("CollectionPlatformAPI", "get", JsonPrimitive("listenlater")) }.getOrNull()
+        // A page that did not answer (a timeout, a reload) is a failure, not an empty list.
+        val raw = runCatching { bridge.service("CollectionPlatformAPI", "get", JsonPrimitive("listenlater")) }.getOrElse { e ->
+            val m = e.message.orEmpty()
+            if (e is kotlinx.coroutines.CancellationException || UNANSWERED.any { m.startsWith(it) }) throw e
+            null
+        }
         val saved = (raw as? JsonArray).orEmpty()
             .sortedByDescending { it.long("addTime") ?: 0 }
             .mapNotNull { it.str("uri") }
@@ -231,6 +236,8 @@ class SpotifyPodcasts(private val gql: Gql, private val bridge: Bridge, private 
         }.filterNotNull()
         return Page(items, offset, saved.size, (offset + slice.size).takeIf { it < saved.size })
     }
+
+    private val UNANSWERED = listOf("timeout", "not ready", "page reloaded", "page asleep", "not sent", "the bridge is not")
 
     /** Saves or unsaves an episode in the `listenlater` set that [savedEpisodes] reads. */
     override suspend fun setEpisodeSaved(uri: Uri, saved: Boolean) {

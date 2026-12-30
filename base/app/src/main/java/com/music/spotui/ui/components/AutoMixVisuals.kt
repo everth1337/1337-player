@@ -225,6 +225,17 @@ fun DrawScope.drawMixZone(zone: ClosedFloatingPointRange<Float>, played: Float, 
     if (px > x0) drawRoundRect(color, Offset(x0, y - h / 2), Size(px - x0, h), radius)
 }
 
+/** What is under the seek bar when it is not usual: the speed and the sleep timer. */
+@Composable
+fun PlaybackNotes(tint: Color, accent: Color, modifier: Modifier = Modifier) {
+    val speedShown = LocalPlayer.active.value && kotlin.math.abs(com.music.spotui.data.preferences.EqualizerPref.speed - 1f) >= 0.01f
+    if (!speedShown && com.music.spotui.di.SongPlayer.sleepEndsAt.value == null) return
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        PlaybackSpeedNote(tint, accent)
+        SleepTimerNote(tint, accent)
+    }
+}
+
 /**
  * The local player's speed when it is not 1× ("1.5×"), under the seek bar: a speed left at 2× in
  * the equalizer page made downloads sound broken with nothing on screen to say why (#137). A tap

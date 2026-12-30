@@ -375,6 +375,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     @Volatile private var parked: PlayerState? = null
     @Volatile private var parkedSeen = false
     @Volatile private var parkedNextUp: List<NowPlaying>? = null
+    /** The songs the user queued before the page slept: a new page has no queue of its own. */
+    @Volatile private var parkedQueued: List<NowPlaying> = emptyList()
 
     /**
      * The app is about to put the page away, nothing playing on it: the paused song is remembered
@@ -387,6 +389,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             ?.let { it.copy(positionMs = it.positionAt(now), timestampMs = now) }
         parkedSeen = false
         parkedNextUp = _queue.value?.nextUp
+        parkedQueued = if (parked == null) emptyList() else _queue.value?.queued.orEmpty().filter { it.kind == ItemKind.TRACK || it.kind == ItemKind.EPISODE }
         pausedByUser = true
         playingAtLoss = null
         pickAfterReload = null
@@ -394,6 +397,27 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         intent = null
         fadeBack?.cancel()
         fadeBackTo = null
+    }
+
+    /** The queue from before the sleep, added again once the new page plays (the songs it has already are left out). */
+    private fun requeueParked() {
+        val queued = parkedQueued.ifEmpty { return }
+        parkedQueued = emptyList()
+        scope.launch {
+            // Until the page plays, the queue shown is still the one from before the sleep: nothing would look missing.
+            withTimeoutOrNull(REQUEUE_PLAY_WAIT_MS) { while (lastTrackState?.isPaused != false) delay(200) } ?: return@launch
+            runCatching { requeue(queued) }.onFailure { bridge.logger?.invoke("the page woke up: the queue was not added again (${it.message})") }
+        }
+    }
+
+    /**
+     * The user's pause while a skip or a pick still waits for the page (a reload, a sleep, an ad): it
+     * waits for their play instead. It started seconds after the pause before.
+     */
+    private fun holdForPlay(pick: Pick) {
+        bridge.logger?.invoke("paused meanwhile: ${pick.track ?: pick.context} waits for a play")
+        pickAfterPause = pick
+        _state.value = _state.value?.takeIf { !it.isPaused }?.copy(isPaused = true, isBuffering = false) ?: _state.value
     }
 
     /** The song the page was put to sleep on, once: null when there is none or the page shows it again by itself. */
@@ -413,6 +437,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             runCatching {
                 awaitDeviceJoined()
                 resumeAfterReload(p.copy(isPaused = false, positionMs = positionMs, timestampMs = System.currentTimeMillis()))
+                requeueParked()
             }.onFailure { bridge.logger?.invoke("the song did not go on: ${it.message}") }
         }.join()
     }
@@ -479,6 +504,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         val pick = pickAfterReload ?: return false
         pickAfterReload = null
         if (liveIntent() != null) return false
+        if (pausedByUser) { holdForPlay(pick); return false }
         bridge.logger?.invoke("playing the song picked before the ad or the reload, on the new page: ${pick.track ?: pick.context}")
         playOnNewPage { runCatching { playNow(pick.context, trackUri = pick.track, index = pick.index, positionMs = pick.positionMs, order = pick.order, refusable = true, origin = "pick after reload") } }
         return true
@@ -1196,6 +1222,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                     } finally {
                         refusalTransferring = false
                     }
+                    if (pausedByUser) return@launch
                     lastPlay = last.copy(third = System.currentTimeMillis())
                     runCatching { playCtx(last.second, index) }
                 }
@@ -1204,6 +1231,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 bridge.logger?.invoke("play refused by Spotify: playing the list on shuffle")
                 scope.launch {
                     runCatching { setShuffle(true) }
+                    if (pausedByUser) return@launch
                     lastPlay = last.copy(third = System.currentTimeMillis())
                     runCatching { playCtx(null) }
                 }
@@ -1228,6 +1256,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             val movedAt = userMoveAt
             if (reloadPage() && pick != null && userMoveAt == movedAt) runCatching {
                 awaitDeviceJoined()
+                if (userMoveAt != movedAt) return@runCatching
+                if (pausedByUser) { holdForPlay(Pick(pick.first, pick.second, System.currentTimeMillis(), order, null, lastIndex?.takeIf { pick.second != null })); return@runCatching }
                 playAsked(pick.first, trackUri = pick.second, index = lastIndex?.takeIf { pick.second != null }, positionMs = null, order = order, origin = "after the reload for refusals")
             }
         }
@@ -1301,6 +1331,12 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 val i = liveIntent() ?: return true
                 val uri = i.item.uri
                 if (lastTrackState?.item?.uri == uri) { intent = null; return true }
+                if (pausedByUser) {
+                    intent = null
+                    val list = i.context
+                    holdForPlay(Pick(list ?: uri, uri.takeIf { list != null }, System.currentTimeMillis(), lastOrder?.takeIf { it.first == list }?.second))
+                    return true
+                }
                 val now = System.currentTimeMillis()
                 // Asked for a moment ago (a slow page): not again, wait for it below.
                 if (uri != intentPlayedUri || now - intentPlayedAt >= INTENT_REPLAY_MS) {
@@ -1517,7 +1553,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             val item = s?.item
             when {
                 item == null -> return
-                !s.isPaused || item.uri != p.item?.uri -> { parked = null; parkedNextUp = null }
+                !s.isPaused || item.uri != p.item?.uri -> { parked = null; parkedNextUp = null; parkedQueued = emptyList() }
                 else -> parkedSeen = true
             }
         }
@@ -2184,7 +2220,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         pickAfterPause = null
         if (pick != null) {
             val now = _state.value
-            val landed = if (pick.track != null) now?.item?.uri == pick.track else now?.contextUri == pick.context
+            // By what the page plays, not only by what is shown: a pick that waits is shown already.
+            val page = lastTrackState
+            val landed = if (pick.track != null) now?.item?.uri == pick.track && page?.item?.uri == pick.track else now?.contextUri == pick.context
             if (!landed) {
                 pausedByUser = false
                 bridge.logger?.invoke("resume after a paused ad: playing the song picked around it, ${pick.track ?: pick.context}")
@@ -2201,6 +2239,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             val at = _state.value?.positionMs ?: 0L
             resumePage()
             if (kotlin.math.abs(at - asleepOn.positionMs) > 5_000) seek(asleepOn.positionMs)
+            requeueParked()
             return
         }
         if (onward != null && !_adPlaying.value && _state.value?.item == null && liveIntent() == null) {
@@ -2261,11 +2300,11 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     }
     override suspend fun seek(positionMs: Long) {
         // The page is asleep, or woke up empty: the place is kept for the play to come.
-        parked?.takeIf { !parkedSeen }?.let { p ->
+        parked?.let { p ->
             val moved = p.copy(positionMs = positionMs, timestampMs = System.currentTimeMillis())
             parked = moved
-            _state.value = moved
-            return
+            // Seen since on the new page: it is moved there too, and the play goes on from this place.
+            if (!parkedSeen) { _state.value = moved; return }
         }
         endCrossfade(restore = true); command("player.seek", buildJsonObject { put("positionMs", positionMs) })
     }
@@ -2278,6 +2317,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         adRestore?.cancel()
         val empty = takeParked()
         if (skipsHeld) { stepIntent(1); return }
+        requeueParked()
         if (empty != null) { playOnNewPage { playOn(empty, parkedNextUp) }; return }
         // An ad is due right after this song: Spotify sends its skip to the ad too, and a page that
         // steps onto an ad that way stays on it (its audio refused). Going to the next song by name
@@ -2478,12 +2518,17 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     }
 
     override suspend fun removeFromQueue(items: List<NowPlaying>) {
+        // Taken out after the page woke up: not added again with the queue from before its sleep.
+        parkedQueued = parkedQueued.toMutableList().apply { items.forEach { i -> indexOfFirst { it.uri == i.uri }.takeIf { it >= 0 }?.let(::removeAt) } }
         bridge.call("queue.remove", buildJsonObject {
             putJsonArray("items") { items.forEach { add(ref(it)) } }
         })
     }
 
-    override suspend fun clearQueue() { bridge.call("queue.clear") }
+    override suspend fun clearQueue() {
+        parkedQueued = emptyList()
+        bridge.call("queue.clear")
+    }
 
     private fun ref(item: NowPlaying) = buildJsonObject { put("uri", item.uri); item.uid?.let { put("uid", it) } }
 
@@ -2603,6 +2648,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         const val RESTORE_WAIT_MS = 6_000L
         /** After a play on a new page, how long its queue is given to be reported before the user's is added again. */
         const val REQUEUE_WAIT_MS = 2_000L
+        const val REQUEUE_PLAY_WAIT_MS = 60_000L
         /** How long a play on a new page waits for its device to join Spotify Connect (see [awaitDeviceJoined]). */
         const val JOIN_WAIT_MS = 5_000L
         /** How long after a play on a new page its DEVICE_NOT_FOUND is waited for (seen 0.5 s after). */

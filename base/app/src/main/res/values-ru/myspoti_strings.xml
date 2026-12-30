@@ -805,6 +805,11 @@
     <string name="settings_release_notify_detail">Уведомление, когда артист, на которого вы подписаны, что-то выпускает; проверка каждые несколько часов, пока 1337 Player работает</string>
     <string name="quality_streaming_very_high">Очень высокое</string>
     <string name="quality_streaming_very_high_detail">256 кбит/с, только для Premium</string>
+    <string name="welcome_google">У меня аккаунт через Google</string>
+    <string name="login_google_title">Вход с аккаунтом Google</string>
+    <string name="login_google_detail">Google не разрешает свой вход внутри приложений. В тот же аккаунт Spotify можно войти по адресу Gmail.\n\n1. Если пароля Spotify ещё нет, нажмите «Создать пароль». Spotify откроется в браузере и пришлёт письмо со ссылкой.\n2. Вернитесь сюда, нажмите «Войти по почте» и введите адрес Gmail.\n\nПлейлисты и лайки останутся на месте.</string>
+    <string name="login_google_email">Войти по почте</string>
+    <string name="login_google_password">Создать пароль</string>
     <string name="login_help_button">Помощь</string>
     <string name="login_help_title">Не получается войти?</string>
     <string name="login_help_detail">Диагностический отчёт показывает, на каком шаге застревает вход. В нём нет ни пароля, ни e-mail.</string>
@@ -816,4 +821,10 @@
     <string name="settings_sources_none">Пока ни одно расширение не воспроизводит и не скачивает музыку: всё играет Spotify. Добавьте его в разделе «Расширения».</string>
     <string name="ext_settings_header">Настройки расширений</string>
     <string name="queue_autoplay_heading">Автовоспроизведение</string>
+    <string name="queue_removed">Убрано из очереди: %1$s</string>
+    <string name="queue_cleared">Очередь очищена</string>
+    <string name="sleep_timer_left">До остановки музыки: %1$s</string>
+    <string name="change_not_saved">Изменение не сохранено. Проверьте соединение и попробуйте ещё раз.</string>
+    <string name="recap_today">Сегодня: %1$d мин</string>
+    <string name="recap_streak">%1$s подряд</string>
 </resources>

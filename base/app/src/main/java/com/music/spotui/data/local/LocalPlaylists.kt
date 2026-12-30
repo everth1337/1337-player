@@ -69,7 +69,17 @@ object LocalPlaylists {
         synchronized(lock) {
             if (loaded || !::file.isInitialized) return
             loaded = true
-            runCatching { read(file.readText()) }
+            // Left half-way by a write that was cut short (see writeTextSafely): the one before it.
+            val old = File(file.path + ".old")
+            if (!file.exists() && old.exists()) old.renameTo(file)
+            if (!file.exists()) return
+            // A list that cannot be read (damaged, or a newer app's) is put aside: the next change
+            // would write over it and every playlist of this phone would be gone for good.
+            val read = runCatching { parse(file.readText())!! }.getOrNull()
+            if (read != null) { read.playlists.forEach { playlists[it.id] = it }; additions.putAll(read.additions); return }
+            val bad = File(file.path + ".bad").takeUnless { it.exists() } ?: File(file.path + ".bad-${System.currentTimeMillis()}")
+            val moved = file.renameTo(bad)
+            app.myspoti.host.android.Logbook.log("local playlists: the list could not be read, ${if (moved) "kept as ${bad.name}" else "and could not be put aside"}")
         }
     }
 
@@ -99,13 +109,13 @@ object LocalPlaylists {
         if (left.isEmpty()) additions.remove(playlistId) else additions[playlistId] = left
     }
 
-    private fun update(change: () -> Unit) {
+    private fun update(mustSave: Boolean = false, change: () -> Unit) {
         synchronized(lock) {
             ensureLoaded()
             change()
             if (::file.isInitialized) {
                 runCatching { com.music.spotui.data.writeTextSafely(file, write()) }
-                    .onFailure { app.myspoti.host.android.Logbook.log("local playlists not saved: ${it.message}") }
+                    .onFailure { app.myspoti.host.android.Logbook.log("local playlists not saved: ${it.message}"); if (mustSave) throw it }
             }
         }
     }
@@ -121,7 +131,7 @@ object LocalPlaylists {
      */
     fun merge(text: String, files: List<LocalTrack>) {
         val saved = parse(text) ?: throw IllegalArgumentException("another version")
-        update {
+        update(mustSave = true) {
             saved.playlists.forEach { p ->
                 val mine = playlists[p.id]
                 val back = rematch(p.items, files)

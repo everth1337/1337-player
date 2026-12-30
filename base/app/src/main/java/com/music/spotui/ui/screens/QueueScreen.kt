@@ -153,14 +153,7 @@ private fun QueueHeader(text: String, modifier: Modifier = Modifier) {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeRemove(item: SongPlayer.QueueItem, content: @Composable () -> Unit) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value != SwipeToDismissBoxValue.Settled) {
-                SongPlayer.removeFromQueue(item)
-                true
-            } else false
-        }
-    )
+    val dismissState = com.music.spotui.ui.components.rememberQueueSwipe { SongPlayer.removeFromQueue(item) }
     SwipeToDismissBox(
         state = dismissState,
         backgroundContent = {

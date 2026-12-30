@@ -652,7 +652,7 @@ fun PlayerScreen(navController: NavController) {
                     )
                 }
 
-                com.music.spotui.ui.components.PlaybackSpeedNote(Color.White.copy(alpha = 0.8f), com.music.spotui.ui.theme.AppAccent,
+                com.music.spotui.ui.components.PlaybackNotes(Color.White.copy(alpha = 0.8f), com.music.spotui.ui.theme.AppAccent,
                     Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
                 PlayerFull(songPlayingState, playerViewModel, context, shuffle, repeat, queueSongs)
 
@@ -1501,7 +1501,8 @@ fun PlayerOptionsSheet(
     onDismiss: () -> Unit,
     onOpenQueue: (() -> Unit)? = null,
 ) {
-    val song = nowPlayingSong(playerViewModel)
+    // The song the menu was opened on: the next song starting must not take an open menu over.
+    val song = remember { nowPlayingSong(playerViewModel) }
     com.music.spotui.ui.components.SongOptionsSheet(
         song = song,
         navController = navController,

@@ -270,6 +270,27 @@ fun NewEpisodesScreen(navController: NavController) {
     }
 }
 
+/** "Today: 12 min • 5 days in a row", or null before the first listen. */
+@Composable
+internal fun habitText(): String? {
+    val habit by produceState<ListenHistory.Habit?>(null) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ListenHistory.habit() }
+    }
+    val h = habit?.takeIf { it.streak > 0 } ?: return null
+    val days = androidx.compose.ui.res.pluralStringResource(R.plurals.year_recap_days, h.streak, h.streak)
+    return stringResource(R.string.recap_today, h.todayMinutes) + " • " + stringResource(R.string.recap_streak, days)
+}
+
+/** Opens a row of the phone's own top lists: a song plays, one Spotify has no id for opens its artist. */
+internal fun openRanked(navController: NavController, r: ListenHistory.Ranked, kind: Int) {
+    when {
+        kind == R.string.recap_top_artists -> navController.navigate(com.music.spotui.ui.navigation.artistRoute(r.name))
+        kind == R.string.recap_top_albums -> navController.navigate(com.music.spotui.ui.navigation.albumRoute(r.name, r.subtitle))
+        r.uri.isNotBlank() -> com.music.spotui.di.SongPlayer.playSong(r.uri)
+        r.subtitle.isNotBlank() -> navController.navigate(com.music.spotui.ui.navigation.artistRoute(com.music.spotui.data.local.ArtistNames.primary(r.subtitle)))
+    }
+}
+
 /**
  * The in-app recap: listens on this phone from Spotify, downloads and local files. Spotify's own
  * Wrapped only counts what Spotify streamed; this one counts everything, and stays on the phone.
@@ -307,6 +328,7 @@ fun RecapScreen(navController: NavController) {
                 Column(Modifier.padding(16.dp, 20.dp)) {
                     Text(stringResource(R.string.recap_minutes, recap.minutes), color = AppText, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                     Text(stringResource(R.string.recap_listens, recap.listens), color = Subtle, fontSize = 14.sp)
+                    habitText()?.let { Text(it, color = AppAccent, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
                     Spacer(Modifier.height(10.dp))
                     val src = recap.bySource
                     Text(stringResource(R.string.recap_sources,
@@ -323,7 +345,8 @@ fun RecapScreen(navController: NavController) {
                 item { SectionTitle(stringResource(title)) }
                 items(list.size) { i ->
                     val r = list[i]
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp, 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { openRanked(navController, r, title) }.padding(16.dp, 6.dp)) {
                         Text("${i + 1}", color = Subtle, fontSize = 16.sp, modifier = Modifier.width(28.dp))
                         GlideImage(transition = CrossFade, model = r.cover, contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)))
