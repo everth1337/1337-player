@@ -89,6 +89,12 @@ class MainActivity : AppCompatActivity() {
     private var loginWait: kotlinx.coroutines.Job? = null
     /** The wait ended with a player that never became ready: an error with Try again, not another spinner. */
     private var loginProblem by mutableStateOf(false)
+    /** The window where a session copied from a browser is pasted. */
+    private var cookieAsked by mutableStateOf(false)
+    /** The session pasted last was not taken by Spotify: said in that window. */
+    private var cookieRefused by mutableStateOf(false)
+    /** The sign-in being waited for is a pasted session. */
+    private var cookieTried = false
     /** The one-time setup screen (permissions, battery) after signing in. */
     private var setupNeeded by mutableStateOf(false)
     /** In the picture-in-picture window: only the music video (or, with [pipSong], the song card) is drawn. */
@@ -141,7 +147,7 @@ class MainActivity : AppCompatActivity() {
                             )
                             signedIn -> if (tv) com.music.spotui.ui.tv.TvApp() else App()
                             connecting -> ConnectingScreen()
-                            else -> WelcomeScreen(onLogin = { showLogin() })
+                            else -> WelcomeScreen(onLogin = { showLogin() }, onCookie = { cookieRefused = false; cookieAsked = true })
                         }
                         // The sign-in page opening (the app's own screen, never a white page) or not coming (an
                         // error with Try again, never a page that stays blank): over whatever is under it.
@@ -154,12 +160,17 @@ class MainActivity : AppCompatActivity() {
                                 })
                                 load == LoginLoad.LOADING -> ConnectingScreen()
                                 // On Spotify's page itself: a way to a diagnostic report (the settings are out of reach).
-                                else -> com.music.spotui.ui.components.LoginHelpButton()
+                                else -> com.music.spotui.ui.components.LoginHelpButton(
+                                    onCookie = { cookieRefused = false; cookieAsked = true })
                             }
                             val google by MyspotiRuntime.host.googleAsked.collectAsState()
                             if (google) com.music.spotui.ui.components.GoogleSignInDialog(
                                 onEmail = MyspotiRuntime.host::googleAnswered, onClose = MyspotiRuntime.host::googleAnswered)
                         }
+                        if (cookieAsked && !signedIn) com.music.spotui.ui.components.CookieSignInDialog(
+                            refused = cookieRefused,
+                            onSession = { cookieAsked = false; loginWithCookie(it) },
+                            onClose = { cookieAsked = false })
                         // Existing users, once, right after the update: the new look, live.
                         if (signedIn && !setupNeeded && !showLook && !showingLogin && !inPip && !lookOffered) {
                             if (com.music.spotui.data.preferences.LookPref.look == com.music.spotui.data.preferences.Look.IMMERSIVE) {
@@ -391,10 +402,23 @@ class MainActivity : AppCompatActivity() {
 
     /** Spotify's login page, full screen, until the Web Player comes back signed in. */
     private fun showLogin() {
+        cookieTried = false
         showingLogin = true
         MyspotiRuntime.host.googleAnswered()
         MyspotiRuntime.host.attach(root, visible = true)
         MyspotiRuntime.host.openLogin()
+    }
+
+    /** The same wait as after Spotify's own page ([watchLoginReturn]), with a session the user pasted. */
+    private fun loginWithCookie(session: String) {
+        loginWait?.cancel()
+        connecting = false
+        loginProblem = false
+        cookieTried = true
+        showingLogin = true
+        MyspotiRuntime.host.googleAnswered()
+        MyspotiRuntime.host.attach(root, visible = true)
+        MyspotiRuntime.host.cookieLogin(session)
     }
 
     private fun hideLogin() {
@@ -414,6 +438,8 @@ class MainActivity : AppCompatActivity() {
         // Another door already started the screens over: this activity is on its way out.
         if (isFinishing) return
         loginProblem = false
+        cookieTried = false
+        cookieAsked = false
         if (com.music.spotui.di.SessionActions.signedOut.value || com.music.spotui.di.SessionActions.switching.value) {
             // Signed in again after a logout or an account switch, maybe as someone else: start the
             // screens over (a new activity also drops their view models).
@@ -508,6 +534,17 @@ class MainActivity : AppCompatActivity() {
     private fun watchLoginReturn() {
         lifecycleScope.launch {
             MyspotiRuntime.host.url.collect { url ->
+                // Spotify's answer is already there: no wait for a session that will not come.
+                if (showingLogin && cookieTried && app.myspoti.host.android.LoginCookie.refused(url)) {
+                    Logbook.log("the pasted session was refused: sign-in page shown")
+                    loginWait?.cancel()
+                    cookieTried = false
+                    connecting = false
+                    cookieRefused = true
+                    cookieAsked = true
+                    MyspotiRuntime.host.retryLogin()
+                    return@collect
+                }
                 val backOnPlayer = url.startsWith("https://open.spotify.com") && !url.contains("/login")
                 if (!(showingLogin && backOnPlayer)) {
                     // Spotify sent the page to its sign-in again while the waiting screen covered it: the
@@ -553,6 +590,8 @@ class MainActivity : AppCompatActivity() {
                         last = now
                     }
                     connecting = false
+                    val pasted = cookieTried
+                    cookieTried = false
                     if (wait.playerNeverReady) {
                         // Not signed out: the player never started. The sign-in page would send it straight
                         // back here (the cookies are good), minute after minute: the reported loop.
@@ -563,6 +602,8 @@ class MainActivity : AppCompatActivity() {
                         // The page may now be the anonymous player: send it back to the e-mail step so the
                         // user is not left where nothing plays.
                         if (!showingLogin) showLogin() else MyspotiRuntime.host.openLogin()
+                        // A pasted session Spotify does not take (expired, signed out there): said, not left to guess.
+                        if (pasted) { cookieRefused = true; cookieAsked = true }
                     }
                 }
             }

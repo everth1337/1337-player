@@ -73,7 +73,7 @@ import kotlin.math.sin
  * the button rise into place one after the other, over a soft green light that drifts.
  */
 @Composable
-fun WelcomeScreen(onLogin: () -> Unit) {
+fun WelcomeScreen(onLogin: () -> Unit, onCookie: () -> Unit) {
     // One entrance per part, a beat apart: logo, name, features, button.
     val parts = remember { List(4) { Animatable(0f) } }
     LaunchedEffect(Unit) {
@@ -90,7 +90,7 @@ fun WelcomeScreen(onLogin: () -> Unit) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(bottom = 180.dp),
+                modifier = Modifier.fillMaxWidth().align(Alignment.Center).padding(bottom = 210.dp),
             ) {
                 Image(
                     painter = painterResource(R.drawable.ic_launcher_foreground),
@@ -156,9 +156,14 @@ fun WelcomeScreen(onLogin: () -> Unit) {
                 if (google) com.music.spotui.ui.components.GoogleSignInDialog(
                     onEmail = { google = false; onLogin() }, onClose = { google = false })
                 Text(
+                    stringResource(R.string.login_cookie_open),
+                    color = AppText.copy(alpha = 0.7f), fontFamily = AppSans, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 6.dp).pressable(0.96f, onClick = onCookie).padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+                Text(
                     stringResource(R.string.welcome_privacy),
                     color = AppText.copy(alpha = 0.5f), fontFamily = AppSans, fontSize = 13.sp, lineHeight = 18.sp,
-                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp),
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }

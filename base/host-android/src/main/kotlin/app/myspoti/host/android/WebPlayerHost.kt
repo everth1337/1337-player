@@ -744,6 +744,29 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     fun retryLogin() = awake { beginLoginLoad(); cleanSlate { view.loadUrl(LOGIN_URL) } }
 
     /**
+     * Signs in with a session the user pasted ([LoginCookie.parse]): from nothing, like [retryLogin],
+     * then the player is loaded with it. Whether Spotify takes it is found out like after any sign-in,
+     * by the player's token.
+     */
+    fun cookieLogin(session: String) = awake {
+        main.removeCallbacks(retryPlayerPage)
+        main.removeCallbacks(loadTimeout)
+        view.stopLoading()
+        beginLoginLoad()
+        // The player may be the page already (anonymous): the same address must count as a new one.
+        _url.value = ""
+        cleanSlate {
+            cookies().setCookie(PLAYER_URL, LoginCookie.setCookie(session)) { kept ->
+                main.post {
+                    Logbook.log("sign-in: session pasted by the user (${if (kept) "kept" else "refused by the web view"})")
+                    flushCookies()
+                    view.loadUrl(playerRoot())
+                }
+            }
+        }
+    }
+
+    /**
      * Before a report sent from the sign-in: what the page shows right now (its path, title, the
      * error messages on it, which kind of step), into the log. The failed sign-ins reported
      * ("Oops! Something went wrong", an e-mail not recognised, a page that loads for ever) came

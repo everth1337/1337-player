@@ -802,6 +802,16 @@
     <string name="login_google_detail">Google does not allow its sign-in inside apps. You can get into the same Spotify account with your Gmail address.\n\n1. If you have no Spotify password yet, tap “Create a password”. Spotify opens in the browser and e-mails you a link.\n2. Come back here, tap “Sign in by e-mail” and enter your Gmail address.\n\nYour playlists and likes stay as they are.</string>
     <string name="login_google_email">Sign in by e-mail</string>
     <string name="login_google_password">Create a password</string>
+    <string name="login_cookie_open">Sign in with a browser cookie</string>
+    <string name="login_cookie_title">Sign in with a cookie</string>
+    <string name="login_cookie_field">sp_dc value</string>
+    <string name="login_cookie_paste">Paste from the clipboard</string>
+    <string name="login_cookie_detail">Take the cookie from a browser on your computer where you are signed in to Spotify:\n\n1. Open open.spotify.com and press F12.\n2. Open Application (Storage in Firefox) → Cookies → https://open.spotify.com.\n3. Copy the value of the sp_dc row, send it to your phone and paste it here.\n\nThis cookie opens your whole account, like a password. Show it to nobody and delete the message you sent it in. Do not log out of Spotify in that browser: the sign-in here may end with it.</string>
+    <string name="login_cookie_go">Sign in</string>
+    <string name="login_cookie_cancel">Cancel</string>
+    <string name="login_cookie_invalid">There is no sp_dc cookie in this text. Copy its whole value.</string>
+    <string name="login_cookie_empty">The clipboard is empty. Copy the cookie first.</string>
+    <string name="login_cookie_refused">Spotify did not accept this cookie. Check that you are signed in in the browser and copy it again.</string>
     <string name="login_help_button">Help</string>
     <string name="login_help_title">Trouble signing in?</string>
     <string name="login_help_detail">The diagnostic report shows at which step the sign-in gets stuck. It contains neither your password nor your e-mail.</string>
